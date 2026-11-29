@@ -287,7 +287,7 @@ class _Deletion(PathAction):
         emit_event: Any,
         op: Operation[str, RmState],
         handler: TreeFileOperationHandler,
-        tops: set[str],
+        roots: set[str],
     ) -> None:
         super().__init__(emit_event)
         self.op = op
@@ -295,7 +295,7 @@ class _Deletion(PathAction):
         # The trees' roots, made from the paths given, not listed: their
         # entries prove nothing exists. A root missing is the task's to tell,
         # by its own missing_raises.
-        self.tops = tops
+        self.roots = roots
         # Whether any path matched was found: none raises, as with fsspec's rm.
         self.found = False
 
@@ -346,11 +346,11 @@ class _TreeDeletion(_Deletion):
         emit_event: Any,
         op: Operation[str, RmState],
         handler: TreeFileOperationHandler,
-        tops: set[str],
+        roots: set[str],
         *,
         use_rm_tree: bool,
     ) -> None:
-        super().__init__(emit_event, op, handler, tops)
+        super().__init__(emit_event, op, handler, roots)
         # Each directory deleted whole by one rm_tree, unlisted: so only roots are.
         self.use_rm_tree = use_rm_tree
 
@@ -401,7 +401,7 @@ class _TreeDeletion(_Deletion):
         ``missing_raises`` says.
         """
         outcome = await self.delete(self.handler.rm_tree, entry, directory=True)
-        if outcome == () and (name := self.handler.trim(entry["name"])) in self.tops:
+        if outcome == () and (name := self.handler.trim(entry["name"])) in self.roots:
             raise FileNotFoundError(name)
         return await self.emitted(outcome)
 
@@ -467,18 +467,19 @@ class _FlatDeletion(_Deletion):
         emit_event: Any,
         op: Operation[str, RmState],
         handler: TreeFileOperationHandler,
-        tops: set[str],
+        roots: set[str],
         batch_size: int,
         *,
         emptied: bool,
     ) -> None:
-        super().__init__(emit_event, op, handler, tops)
+        super().__init__(emit_event, op, handler, roots)
         self.batch_size = batch_size
         # Whether the directories matched first are emptied: each may then have
         # a marker whatever its entry says. Not with maxdepth, as what is
         # deeper stays.
         self.emptied = emptied
-        self.roots: set[_Key] = set()
+        # The directories matched first: each may have a marker of its own.
+        self.top_matches: set[_Key] = set()
 
     def key(self, name: str) -> _Key:
         """A path's key, by the handler's segments: never verified, as a listing gave it."""
@@ -502,7 +503,7 @@ class _FlatDeletion(_Deletion):
 
     async def map(self, entry: Entry, match: bool, parent_value: Any) -> Any:
         if match and not parent_value and self.emptied:
-            self.roots.add(self.key(entry["name"]))
+            self.top_matches.add(self.key(entry["name"]))
         return match  # Deleted, with all below it: else only on the way.
 
     async def reduce(
@@ -522,8 +523,8 @@ class _FlatDeletion(_Deletion):
         # An object store's directory exists by its keys, or its marker: one
         # listed, unlike a root, which is the path given.
         name = entry["name"].rstrip("/")
-        self.found |= bool(entry.get("marker")) or name not in self.tops
-        if entry.get("marker") or self.key(entry["name"]) in self.roots:
+        self.found |= bool(entry.get("marker")) or name not in self.roots
+        if entry.get("marker") or self.key(entry["name"]) in self.top_matches:
             await self._emit_event(self.trimmed({**entry, "marker": True}))
         return True
 

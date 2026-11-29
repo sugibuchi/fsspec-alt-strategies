@@ -648,7 +648,7 @@ class _Schedule(PathAction):
         emit_event: Any,
         op: Operation[Any, Any],
         plan: _Plan,
-        tops: set[str],
+        roots: set[str],
         *,
         whole: bool,
         missing_raises: bool,
@@ -658,14 +658,14 @@ class _Schedule(PathAction):
         self.plan = plan
         self.src = plan.src
         # The trees' roots, made from the paths given, not listed.
-        self.tops = tops
+        self.roots = roots
         # Whether any path matched was found: none raises, as with fsspec's copy.
         self.found = False
         self.whole = whole
         # The one path given, missing, raises, as fsspec's copy raises.
         self.missing_raises = missing_raises
         # The directories matched first: each may have a marker of its own.
-        self.roots: set[_Key] = set()
+        self.top_matches: set[_Key] = set()
         # The names gone into each source directory: a second of one name, as
         # Google Drive lists, would go where the first went.
         self.names: dict[_Key, set[str]] = {}
@@ -676,7 +676,7 @@ class _Schedule(PathAction):
     def unlisted(self, entry: Entry, name: str) -> bool:
         """Whether a directory is a path given, on an object store, with nothing to show it exists."""
         return (
-            name in self.tops
+            name in self.roots
             and not entry.get("marker")
             and self.src.profile.implicit_directories is True
         )
@@ -719,7 +719,7 @@ class _Schedule(PathAction):
         self, entry: Entry, name: str, target: StoragePath
     ) -> Any:
         """A directory match's value: one going whole emits its operations."""
-        if self.whole and name in self.tops and not self.missing_raises:
+        if self.whole and name in self.roots and not self.missing_raises:
             # A path of a list, of unknown kind: only a directory goes whole.
             try:
                 async with self.src.operation_limit:
@@ -729,7 +729,7 @@ class _Schedule(PathAction):
             if entry["type"] != "directory":
                 return name, target, "top"
         if self.plan.maxdepth is None:
-            self.roots.add(self.key(name))
+            self.top_matches.add(self.key(name))
         if self.whole:
             goes = await self.goes_whole(target)
             if isinstance(goes, Exception):
@@ -849,7 +849,7 @@ class _Schedule(PathAction):
         request = (
             not self.plan.implicit_directories
             or bool(entry.get("marker"))
-            or (self.plan.maxdepth is None and self.key(name) in self.roots)
+            or (self.plan.maxdepth is None and self.key(name) in self.top_matches)
         )
         return {
             "op": "rm_src_dir",
