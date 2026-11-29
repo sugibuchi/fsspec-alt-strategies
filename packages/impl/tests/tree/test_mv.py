@@ -590,14 +590,11 @@ async def test_closing_waits_for_the_moves_sent() -> None:
         async for _ in op:
             break  # The first file: the nine others were sent with it.
     assert fs._in_flight == 0
-    # Not yielded, but counted, and none left half done. The batch read held
-    # root's own deletion too, after its files.
-
+    # Not yielded, but counted, and none left half done. Root's own deletion,
+    # a request after the close, is not sent: root stays, empty.
     assert op.state.files_moved == 10
-
     assert fs.stats.calls["copy"] == 10
-
-    assert fs.stats.calls["delete"] == 11
+    assert fs.stats.calls["delete"] == 10
 
 
 async def test_paths_it_refuses(any_fs: SimulatedFileSystem) -> None:
@@ -623,10 +620,10 @@ async def test_cancel_yields_the_moves_sent() -> None:
     async for pair in op:
         moved.append(pair)
         op.cancel()
-    # All ten were sent together, in one batch with root's deletion: each is
-    # still yielded, and none after.
+    # All ten were sent together: each is still yielded. Root's deletion, a
+    # request after the cancel, is not sent.
     assert fs.stats.calls["copy"] == 10
-    assert len(moved) == 11 and ("root", "moved") in moved
+    assert len(moved) == 10 and ("root", "moved") not in moved
     assert op.cancelled()
 
 

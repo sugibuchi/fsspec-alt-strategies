@@ -173,7 +173,7 @@ are the mixin's. It adds the optional primitives on a whole directory, `rm_tree`
 handler overrides a strategy method to choose another strategy, e.g. its own.
 
 `rm_files(entries)` is the strategy deleting files a caller found. `_flat_rm` sends it its keys in
-batches of the handler's `rm_batch_size`, 1 by default. So do the moves copying within a storage whose profile
+batches of the handler's `rm_batch_size`, 1 by default. So does `_flat_mv` copying within a storage whose profile
 declares `renames_files=False`. Its default, `rm_files._rm_each_file`,
 deletes each by `rm_file`, as many at once as `operation_limit` allows. A storage deleting several files by one
 request overrides it with `rm_files.rm_by_request` and that request. It declares its batch, e.g. 1000 on S3 or 256
@@ -183,7 +183,8 @@ for Azure's Blob Batch.
 `FileTransfer` is a source's entry, where it goes, whether that is known missing, and its parent's entry. Their
 defaults, `cp_files._cp_each_file` and `_mv_each_file`, send each by `cp_file` or `mv_file`. A storage changing many
 files by one request, e.g. the Hugging Face Hub's commit, overrides them with `cp_by_request` or `mv_by_request`. It
-declares `cp_batch_size` or `mv_batch_size`.
+declares `cp_batch_size` or `mv_batch_size`. `_flat_cp` and `_flat_mv` send them their keys so: the tree strategies
+send each file by its own request.
 
 - The recursive copies and moves within one storage send their files to them, unless the caller gives its own
   `cp_entry` or `mv_entry`. Between two storages, each file streams on its own.
@@ -374,20 +375,20 @@ A strategy replacing an fsspec method answers as it does. Where it departs on pu
 
 ### Placement
 
-A copy or move places a single path as fsspec's `copy` does, by `tree/cp.py`'s `_Plan`. A pattern's matches
+A copy or move places a single path as fsspec's `copy` does, by `tree/cp.py`'s `_Places`. A pattern's matches
 go under its literal root, and a list's under their names, as the traversal finds them. Below a match, each
-directory's map value, a `(source, destination, kind)` triple, places what is in it, by the destination's `join`.
+directory's map value, a `_Match`, places what is in it, by the destination's `join`.
 
-The traversal's `_Schedule` emits the operations each path needs, as dicts named by their `"op"`:
+Each destination directory is a `_Dir`, held by the map values of what goes in it, never in a table of the whole
+copy. It knows whether it is made, its entry for what goes in it, and whether it was found missing. The two copies
+share the placing, in `_Copy`, and act apart:
 
-- `mkdir_dst`, a destination directory;
-- `cp_file` or `mv_file`, a file, and `rm_src_file` after its copy where a move renames no file;
-- `cp_dir` or `mv_dir`, a root going whole;
-- `rm_src_dir`, a source directory a move emptied.
-
-`_Pipeline` runs each batch of them through its stages, in order: `_MakeDirs`, `_SendFiles`, `_RemoveFiles` and
-`_RemoveDirs`. Each takes its own operations, sends them in batches of its size, and passes the rest on. What fails
-keeps its source directory, and each above it, so that no later stage deletes them.
+- `_TreeCopy` acts in its map-reduce. A file is copied in its `reduce`, its directory made first where the
+  destination needs it, once. A directory's value is whether all in it went: a move deletes it then, else keeps it,
+  and each above it.
+- `_FlatCopy` only plans. It emits `("mkdir", dir)`, `("file", entry, match)`, `("whole", entry, match)` and
+  `("rmdir", entry, match)`, and its operation sends a round of them, stage by stage: the directories, then the keys,
+  by `cp_files` or `mv_files` in batches, then a move's sources and directories.
 
 ### Copies between storages
 
@@ -503,7 +504,8 @@ What a strategy does on each path is a `PathAction`. So a strategy is a map-redu
 | `_tree_find`, `_tree_glob`, `_tree_du` | `_Found` and `_Du`, by `tree/find.py`'s `_read`          |
 | `_tree_rm`                             | `_TreeDeletion`: each path deleted in its reduce         |
 | `_flat_rm`                             | `_FlatDeletion`: keys emitted, deleted in batches        |
-| `_tree_cp`, `_tree_mv`                 | `_Schedule`: each path's operations, run by `_Pipeline`  |
+| `_tree_cp`, `_tree_mv`                 | `_TreeCopy`: each path copied or moved in its map-reduce |
+| `_flat_cp`, `_flat_mv`                 | `_FlatCopy`: operations emitted, sent in batches         |
 
 How the traversal goes:
 
@@ -512,7 +514,8 @@ How the traversal goes:
 - **Order.** The task taken next is the pending one with the first path, so the traversal goes quasi depth first.
 - **Writes.** Each goes through `common/tree.py`'s `_write`. A close waits for those in flight, and none starts once
   the operation is cancelled.
-- **Batches.** A file joins its directory's batch, sent once full: a batch never spans two directories.
+- **Batches.** Only the flat strategies send them. A batch holds the keys of any directory, those emitted while the last
+  was sent.
 - **Stopping.** Once cancelled, no task starts. Those running finish, their pages bound by the permits.
 - **Failures.** A root's failure to list is raised, and each strategy answers as its fsspec method does. A directory's
   failure is emitted with its entry, as the storage raised it. A recursive listing broken off fails its whole subtree:
@@ -531,8 +534,8 @@ An object store is a handler like any other, its profile declaring what it does:
   only where its entry says `"marker": True`, and a root emptied without `maxdepth`, which may have one.
 - `_flat_rm` deletes the markers with the keys, by `rm_files`, in no order. A storage's batch request deletes a
   marker as any object, e.g. S3's key ending with "/". The default `_rm_each_file` deletes one by `rmdir`.
-- A move within a storage whose profile declares `renames_files=False` copies its files in batches, by `cp_files` in
-  batches of `cp_batch_size`. It then deletes the sources by `rm_files`, in batches of `rm_batch_size`.
+- `_flat_mv` within a storage whose profile declares `renames_files=False` copies its keys in batches, by
+  `cp_files` in batches of `cp_batch_size`. It then deletes the sources by `rm_files`, in batches of `rm_batch_size`.
 - Elsewhere, a move sends each file by `mv_file`, or by `mv_files` in batches.
 - `rm_files` yields each key deleted, and the error of each it could not delete, so that the others count as deleted.
 

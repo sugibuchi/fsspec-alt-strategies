@@ -1,4 +1,4 @@
-"""Tests of `_tree_mv` on a storage listing keys: moving each key, or copying it and deleting in batches."""
+"""Tests of `_flat_mv` on a storage listing keys: moving each key, or copying it and deleting in batches."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from fsspec.asyn import AsyncFileSystem
 
 from fsspec_alt_strategies.profile import StorageProfile
 from fsspec_alt_strategies_impl.common.operation import _collect_with_errors
-from fsspec_alt_strategies_impl.tree.mv import _tree_mv
+from fsspec_alt_strategies_impl.tree.mv import _flat_mv
 from fsspec_alt_strategies_impl_testing import FlatView, SimulatedFileSystem
 
 # An object store's: its directories are implicit, none is made, and it renames
@@ -65,7 +65,7 @@ def _views(fs: Any, kwargs: dict[str, Any]) -> tuple[FlatView, FlatView]:
 
 
 def _mv(fs: Any, path1: Any, path2: Any, **kwargs: Any) -> Any:
-    """`_tree_mv` within ``fs``, whose primitives ``kwargs`` may replace.
+    """`_flat_mv` within ``fs``, whose primitives ``kwargs`` may replace.
 
     ``cp_entry``, ``rm_files`` and ``batch_size`` given None move by
     ``mv_file``: the profile then says the storage renames.
@@ -77,7 +77,7 @@ def _mv(fs: Any, path1: Any, path2: Any, **kwargs: Any) -> Any:
             del kwargs[k]
         kwargs["profile"] = replace(kwargs["profile"], renames_files=True)
     source, destination = _views(fs, kwargs)
-    return _tree_mv(
+    return _flat_mv(
         source, destination, path1, path2, **{"same_storage": True, **kwargs}
     )
 
@@ -149,8 +149,9 @@ async def test_a_failed_batch_leaves_its_keys_in_both_places(
     moved, errors = await _collect_with_errors(
         _mv(flat_fs, "data", "moved", rm_files=rm_files)
     )
-    # Copied, but not deleted: none is moved, and the directories are kept.
-    assert moved == []
+    # Copied, but not deleted: no key is moved. The directories are yielded,
+    # with no request: each key left still implies its own.
+    assert [s for s, _ in moved if s in _FILES] == []
     assert [type(e) for e in errors] == [PermissionError]
     assert all(p in flat_fs._file_data for p in _FILES)
     assert "moved/README.md" in flat_fs._file_data
@@ -340,7 +341,7 @@ async def test_renames_by_the_mv_entry_given(flat_fs: SimulatedFileSystem) -> No
         storage_profile=StorageProfile(implicit_directories=True, renames_files=True),
     )
     moved, errors = await _collect_with_errors(
-        _tree_mv(view, view, "data", "moved", mv_entry=mv_entry)
+        _flat_mv(view, view, "data", "moved", mv_entry=mv_entry)
     )
     assert errors == []
     assert sorted(renamed) == _keys(moved)

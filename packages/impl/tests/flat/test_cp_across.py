@@ -1,4 +1,4 @@
-"""Tests of `_tree_cp` between two storages, copying the keys under a prefix between two storages."""
+"""Tests of `_flat_cp` between two storages, copying the keys under a prefix between two storages."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from fsspec.utils import other_paths
 from fsspec_alt_strategies.profile import StorageProfile
 from fsspec_alt_strategies.states import CpState
 from fsspec_alt_strategies_impl.common.operation import _collect_with_errors
-from fsspec_alt_strategies_impl.tree.cp import _tree_cp
+from fsspec_alt_strategies_impl.tree.cp import _flat_cp
 from fsspec_alt_strategies_impl_testing import FlatView, SimulatedFileSystem
 
 
@@ -90,7 +90,7 @@ def _across(
     path2: str,
     **kwargs: Any,
 ) -> Any:
-    """`_tree_cp` between two filesystems, streaming each file.
+    """`_flat_cp` between two filesystems, streaming each file.
 
     ``kwargs`` may replace the destination's ``dst_makedirs``. The limit is
     the source's, and the profile the destination's.
@@ -114,7 +114,7 @@ def _across(
         makedirs=kwargs.pop("dst_makedirs", None),
         **({"storage_profile": kwargs.pop("profile")} if "profile" in kwargs else {}),
     )
-    return _tree_cp(source, destination, path1, path2, **{**operations, **kwargs})
+    return _flat_cp(source, destination, path1, path2, **{**operations, **kwargs})
 
 
 _FILES = [
@@ -239,7 +239,7 @@ async def test_a_marker_makes_its_dir() -> None:
 
     profile = StorageProfile(parents_required=False)
     copied, errors = await _collect_with_errors(
-        _tree_cp(
+        _flat_cp(
             FlatView(
                 None,
                 list_prefix=list_prefix,

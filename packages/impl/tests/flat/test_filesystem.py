@@ -23,7 +23,9 @@ from fsspec_alt_strategies_impl.files.fsspec_transaction import (
     AdaptiveWritableTransaction,
     TransactionFile,
 )
+from fsspec_alt_strategies_impl.tree.cp import _flat_cp
 from fsspec_alt_strategies_impl.tree.handler import TreeFileOperationHandler
+from fsspec_alt_strategies_impl.tree.mv import _flat_mv
 from fsspec_alt_strategies_impl.tree.rm import _flat_rm
 from fsspec_alt_strategies_impl_testing import SimulatedFileSystem
 
@@ -105,6 +107,12 @@ class _FlatHandler(TreeFileOperationHandler):
     def rm(self, path: Any, **options: Any) -> Any:
         # Its directories go with their last key: its keys are deleted in batches.
         return _flat_rm(self, path, **options)
+
+    def cp(self, dst: Any, path1: Any, path2: Any, **options: Any) -> Any:
+        return _flat_cp(self, dst, path1, path2, **options)
+
+    def mv(self, dst: Any, path1: Any, path2: Any, **options: Any) -> Any:
+        return _flat_mv(self, dst, path1, path2, **options)
 
     def verify_path(self, path: str) -> None:
         """Nothing: the simulated storage takes any path."""

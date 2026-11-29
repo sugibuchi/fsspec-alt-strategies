@@ -33,7 +33,9 @@ from fsspec_alt_strategies.profile import StorageProfile
 
 from ..common.listing import implied_directories
 from ..common.rm_files import rm_by_request
+from ..tree.cp import _flat_cp
 from ..tree.handler import TreeFileOperationHandler
+from ..tree.mv import _flat_mv
 from ..tree.rm import _flat_rm
 from ._base import _FsspecHandler
 
@@ -42,10 +44,11 @@ if TYPE_CHECKING:
 
     from fsspec import AbstractFileSystem
 
-    from fsspec_alt_strategies.states import RmState
+    from fsspec_alt_strategies.states import CpState, MvState, RmState
 
-    from ..common.handler import Entry, StoragePath
+    from ..common.handler import Entry, StorageHandler, StoragePath
     from ..common.operation import Operation
+    from ..common.transfer import _Transfer
 
 __all__ = ["FsspecFlatHandler"]
 
@@ -181,6 +184,58 @@ class FsspecFlatHandler(_FsspecHandler, TreeFileOperationHandler):
     ) -> Operation[str, RmState]:
         """`_flat_rm` of this handler: its directories go with their last key."""
         return _flat_rm(self, path, maxdepth=maxdepth, ils_kwargs=ils_kwargs)
+
+    def cp(
+        self,
+        dst: StorageHandler,
+        path1: StoragePath | Sequence[StoragePath],
+        path2: StoragePath,
+        *,
+        cp_entry: _Transfer | None = None,
+        same_storage: bool | None = None,
+        maxdepth: int | None = None,
+        path1_entry: dict[str, Any] | None = None,
+        ils_kwargs: dict[str, Any] | None = None,
+    ) -> Operation[tuple[str, str], CpState]:
+        """`_flat_cp` from this handler: its keys in batches."""
+        return _flat_cp(
+            self,
+            dst,
+            path1,
+            path2,
+            cp_entry=cp_entry,
+            same_storage=same_storage,
+            maxdepth=maxdepth,
+            path1_entry=path1_entry,
+            ils_kwargs=ils_kwargs,
+        )
+
+    def mv(
+        self,
+        dst: StorageHandler,
+        path1: StoragePath | Sequence[StoragePath],
+        path2: StoragePath,
+        *,
+        cp_entry: _Transfer | None = None,
+        mv_entry: _Transfer | None = None,
+        same_storage: bool | None = None,
+        maxdepth: int | None = None,
+        path1_entry: dict[str, Any] | None = None,
+        ils_kwargs: dict[str, Any] | None = None,
+    ) -> Operation[tuple[str, str], MvState]:
+        """`_flat_mv` from this handler: its keys in batches."""
+        return _flat_mv(
+            self,
+            dst,
+            path1,
+            path2,
+            cp_entry=cp_entry,
+            mv_entry=mv_entry,
+            same_storage=same_storage,
+            maxdepth=maxdepth,
+            path1_entry=path1_entry,
+            ils_kwargs=ils_kwargs,
+        )
 
     async def rmdir(self, entry: Entry) -> None:
         """Delete a directory's marker, the key of its name and "/", by the wrapped one's ``rm``: none is no error."""

@@ -1,4 +1,4 @@
-"""Tests of the batches of files the copies and moves within one storage send to ``cp_files`` and ``mv_files``."""
+"""Tests of the batches of keys the flat copies and moves within one storage send to ``cp_files`` and ``mv_files``."""
 
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ from fsspec_alt_strategies_impl.common.cp_files import (
 )
 from fsspec_alt_strategies_impl.common.handler import FileTransfer
 from fsspec_alt_strategies_impl.common.operation import _collect_with_errors
-from fsspec_alt_strategies_impl.tree.cp import _tree_cp
-from fsspec_alt_strategies_impl.tree.mv import _tree_mv
+from fsspec_alt_strategies_impl.tree.cp import _flat_cp, _tree_cp
+from fsspec_alt_strategies_impl.tree.mv import _flat_mv, _tree_mv
 from fsspec_alt_strategies_impl_testing import (
     FlatView,
     SimulatedFileSystem,
@@ -92,14 +92,27 @@ async def _found(fs: SimulatedFileSystem, path: str) -> list[str]:
     return sorted(await fs._find(path))
 
 
+@pytest.mark.parametrize("strategy", [_tree_cp, _tree_mv])
+async def test_the_tree_strategies_send_no_batch(strategy: Any) -> None:
+    fs = SimulatedFileSystem(hierarchical=True, asynchronous=True)
+    _tree(fs)
+    view = _TreeBatching(fs, 3)
+    _, errors = await _collect_with_errors(strategy(view, view, "data", "out"))
+    # Each file by its own request, in the map-reduce: batches are _flat_cp's.
+    assert errors == []
+    assert view.batches == []
+
+
 @pytest.mark.parametrize("size", [1, 3, 100])
-async def test_tree_copy_in_batches(any_fs: SimulatedFileSystem, size: int) -> None:
-    _tree(any_fs)
-    view = _TreeBatching(any_fs, size)
-    copied, errors = await _collect_with_errors(_tree_cp(view, view, "data", "out"))
+async def test_flat_copy_in_batches_of_its_size(
+    flat_fs: SimulatedFileSystem, size: int
+) -> None:
+    _tree(flat_fs)
+    view = _FlatBatching(flat_fs, size)
+    copied, errors = await _collect_with_errors(_flat_cp(view, view, "data", "out"))
     assert errors == []
     assert sorted(s for s, _ in copied) == sorted(_FILES)
-    assert await _found(any_fs, "out") == sorted(
+    assert await _found(flat_fs, "out") == sorted(
         f.replace("data", "out", 1) for f in _FILES
     )
     # Each file once, each batch of files of any directory, at most size.
@@ -109,33 +122,33 @@ async def test_tree_copy_in_batches(any_fs: SimulatedFileSystem, size: int) -> N
     assert {kind for kind, _ in view.batches} == {"copy"}
 
 
-async def test_tree_move_in_batches_deletes_each_directory_emptied(
-    any_fs: SimulatedFileSystem,
+async def test_flat_move_in_batches_deletes_each_directory_emptied(
+    flat_fs: SimulatedFileSystem,
 ) -> None:
-    _tree(any_fs)
-    view = _TreeBatching(any_fs, 3)
-    moved, errors = await _collect_with_errors(_tree_mv(view, view, "data", "out"))
+    _tree(flat_fs)
+    view = _FlatBatching(flat_fs, 3)
+    moved, errors = await _collect_with_errors(_flat_mv(view, view, "data", "out"))
     assert errors == []
-    assert await _found(any_fs, "out") == sorted(
+    assert await _found(flat_fs, "out") == sorted(
         f.replace("data", "out", 1) for f in _FILES
     )
-    assert not await any_fs._exists("data")
+    assert not await flat_fs._exists("data")
     moves = [p for k, p in view.batches if k == "move"]
     assert sorted(p for paths in moves for p in paths) == sorted(_FILES)
     assert all(len(paths) <= 3 for paths in moves)
     assert ("data", "out") in moved
 
 
-async def test_a_file_a_batch_refuses_fails_alone() -> None:
-    fs = SimulatedFileSystem(hierarchical=True, asynchronous=True)
+async def test_a_file_a_batch_refuses_fails_alone(flat_fs: SimulatedFileSystem) -> None:
+    fs = flat_fs
     _tree(fs)
-    view = _TreeBatching(fs, 3)
+    view = _FlatBatching(fs, 3)
     view.refuse["data/a/2"] = PermissionError("data/a/2")
-    moved, errors = await _collect_with_errors(_tree_mv(view, view, "data", "out"))
+    moved, errors = await _collect_with_errors(_flat_mv(view, view, "data", "out"))
     assert [type(e) for e in errors] == [PermissionError]
     assert errors[0] is view.refuse["data/a/2"]  # As the storage raised it.
     assert not getattr(errors[0], "__notes__", [])
-    # It stays, and so do its directories, a and data: the rest moves.
+    # It stays, and so its directories, a and data, implied by it: the rest moves.
     assert await fs._exists("data/a/2")
     assert sorted(s for s, _ in moved if s in _FILES) == sorted(
         set(_FILES) - {"data/a/2"}
@@ -143,37 +156,39 @@ async def test_a_file_a_batch_refuses_fails_alone() -> None:
     assert not await fs._exists("data/c")
 
 
-async def test_a_copy_refused_onto_an_existing_file_is_replaced_alone() -> None:
-    fs = SimulatedFileSystem(hierarchical=True, asynchronous=True)
+async def test_a_copy_refused_onto_an_existing_file_is_replaced_alone(
+    flat_fs: SimulatedFileSystem,
+) -> None:
+    fs = flat_fs
     _tree(fs)
     # out exists, so data goes into it, as fsspec's copy places it.
     fs.add_file("out/data/a/1", b"old")
-    view = _TreeBatching(fs, 100)
+    view = _FlatBatching(fs, 100)
     view.refuse["data/a/1"] = FileExistsError("out/data/a/1")
-    copied, errors = await _collect_with_errors(_tree_cp(view, view, "data", "out"))
+    copied, errors = await _collect_with_errors(_flat_cp(view, view, "data", "out"))
     # Replaced by the source's cp_file, once deleted: as without batches.
     assert errors == []
     assert await fs._cat_file("out/data/a/1") == b"data/a/1"
     assert len(copied) == len(_FILES)
 
 
-async def test_a_batch_failing_whole_is_one_error() -> None:
-    fs = SimulatedFileSystem(hierarchical=True, asynchronous=True)
+async def test_a_batch_failing_whole_is_one_error(flat_fs: SimulatedFileSystem) -> None:
+    fs = flat_fs
     _tree(fs)
-    view = _TreeBatching(fs, 100)
+    view = _FlatBatching(fs, 100)
     view.fail = ConnectionResetError("commit")
-    copied, errors = await _collect_with_errors(_tree_cp(view, view, "data", "out"))
+    copied, errors = await _collect_with_errors(_flat_cp(view, view, "data", "out"))
     assert copied == []
     # One error per batch, each holding files of any directory.
     assert errors and {type(e) for e in errors} == {ConnectionResetError}
 
 
 async def test_no_batch_between_two_storages_or_with_the_callers_copy() -> None:
-    src = SimulatedFileSystem(hierarchical=True, asynchronous=True)
-    dst = SimulatedFileSystem(hierarchical=True, asynchronous=True)
+    src = SimulatedFileSystem(hierarchical=False, asynchronous=True)
+    dst = SimulatedFileSystem(hierarchical=False, asynchronous=True)
     _tree(src)
-    source, destination = _TreeBatching(src, 3), _TreeBatching(dst, 3)
-    _, errors = await _collect_with_errors(_tree_cp(source, destination, "data", "out"))
+    source, destination = _FlatBatching(src, 3), _FlatBatching(dst, 3)
+    _, errors = await _collect_with_errors(_flat_cp(source, destination, "data", "out"))
     assert errors == []
     assert source.batches == destination.batches == []
     assert await _found(dst, "out") == sorted(
@@ -186,7 +201,7 @@ async def test_no_batch_between_two_storages_or_with_the_callers_copy() -> None:
         await src._cp_file(entry["name"], path2)
 
     _, errors = await _collect_with_errors(
-        _tree_cp(source, source, "data", "again", cp_entry=cp_entry)
+        _flat_cp(source, source, "data", "again", cp_entry=cp_entry)
     )
     assert errors == []
     assert source.batches == []
@@ -218,7 +233,7 @@ async def test_flat_move_in_batches(
         storage_profile=StorageProfile(renames_files=renames),
         rm_batch_size=1000,
     )
-    _, errors = await _collect_with_errors(_tree_mv(view, view, "data", "out"))
+    _, errors = await _collect_with_errors(_flat_mv(view, view, "data", "out"))
     assert errors == []
     assert await _found(flat_fs, "out") == sorted(
         f.replace("data", "out", 1) for f in _FILES
@@ -232,27 +247,27 @@ async def test_flat_move_in_batches(
 async def test_flat_copy_in_batches(flat_fs: SimulatedFileSystem) -> None:
     _tree(flat_fs)
     view = _FlatBatching(flat_fs, 4)
-    copied, errors = await _collect_with_errors(_tree_cp(view, view, "data", "out"))
+    copied, errors = await _collect_with_errors(_flat_cp(view, view, "data", "out"))
     assert errors == []
     assert len(copied) == len(_FILES)
     assert [len(p) for _, p in view.batches] == [4, 3]
 
 
 def test_a_batch_size_below_1_is_refused() -> None:
-    fs = SimulatedFileSystem(hierarchical=True, asynchronous=True)
+    fs = SimulatedFileSystem(hierarchical=False, asynchronous=True)
     _tree(fs)
-    view = _TreeBatching(fs, 0)
+    view = _FlatBatching(fs, 0)
     with pytest.raises(ValueError, match="cp_batch_size must be at least 1"):
-        asyncio.run(_collect_with_errors(_tree_cp(view, view, "data", "out")))
+        asyncio.run(_collect_with_errors(_flat_cp(view, view, "data", "out")))
 
 
-async def test_cancel_drops_the_batches_not_sent() -> None:
-    fs = SimulatedFileSystem(hierarchical=True, asynchronous=True)
+async def test_cancel_drops_the_batches_not_sent(flat_fs: SimulatedFileSystem) -> None:
+    fs = flat_fs
     for i in range(20):
         fs.add_file(f"data/{i:02}/f")
-    view = _TreeBatching(fs, 2)
-    # Two directories at a time: those not started send nothing once cancelled.
-    op = _tree_cp(view, view, "data", "out", max_running=2)
+    view = _FlatBatching(fs, 2)
+    # The rounds not read yet send nothing once cancelled.
+    op = _flat_cp(view, view, "data", "out")
     copied = []
     async for outcome in op:
         copied.append(outcome)
@@ -271,7 +286,7 @@ async def test_a_cancelled_move_by_copies_leaves_each_key_in_one_place(
     view = _FlatBatching(
         flat_fs, 2, storage_profile=StorageProfile(renames_files=False)
     )
-    op = _tree_mv(view, view, "data", "out")
+    op = _flat_mv(view, view, "data", "out")
     async for _ in op:
         op.cancel()
     # The keys copied are deleted all the same: none is in both places.

@@ -1,4 +1,4 @@
-"""Tests of `tree.cp`'s `_Plan`: where a copy's matches go, as the traversal finds them."""
+"""Tests of `tree.cp`'s `_Places`: where a copy's matches go, as the traversal finds them."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from fsspec_alt_strategies_impl.tree.cp import _Plan
+from fsspec_alt_strategies_impl.tree.cp import _Places
 from fsspec_alt_strategies_impl_testing import SimulatedFileSystem, TreeView
 
 
@@ -14,13 +14,13 @@ async def _missing(path: str) -> dict[str, Any]:
     raise FileNotFoundError(path)
 
 
-async def _plan(path1: Any, path2: str) -> _Plan:
-    """A copy's plan within one storage, placed, whose destination is missing."""
+async def _plan(path1: Any, path2: str) -> _Places:
+    """A copy's places within one storage, placed, whose destination is missing."""
     storage = TreeView(
         SimulatedFileSystem(hierarchical=True, asynchronous=True), info=_missing
     )
-    plan = _Plan(storage, storage, move=False, same_storage=True, maxdepth=None)
-    await plan.read_profile(batching=False)
+    plan = _Places(storage, storage, move=False, same_storage=True, maxdepth=None)
+    await plan.open(batching=False)
     assert await plan.place(path1, path2, None)
     return plan
 

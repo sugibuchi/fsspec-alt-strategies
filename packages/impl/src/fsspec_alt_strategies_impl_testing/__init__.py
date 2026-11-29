@@ -52,7 +52,9 @@ from fsspec_alt_strategies_impl.files.fsspec_transaction import (
     AdaptiveWritableTransaction,
     TransactionFile,
 )
+from fsspec_alt_strategies_impl.tree.cp import _flat_cp
 from fsspec_alt_strategies_impl.tree.handler import TreeFileOperationHandler
+from fsspec_alt_strategies_impl.tree.mv import _flat_mv
 from fsspec_alt_strategies_impl.tree.rm import _flat_rm
 
 if TYPE_CHECKING:
@@ -64,7 +66,7 @@ if TYPE_CHECKING:
         Iterator,
     )
 
-    from fsspec_alt_strategies.states import RmState
+    from fsspec_alt_strategies.states import CpState, MvState, RmState
     from fsspec_alt_strategies_impl.common.handler import StoragePath
     from fsspec_alt_strategies_impl.common.operation import Operation
 
@@ -1170,6 +1172,18 @@ class FlatView(_Files, TreeFileOperationHandler):
     ) -> Operation[str, RmState]:
         """`_flat_rm` of this view: an object store's directories go with their last key."""
         return _flat_rm(self, path, maxdepth=maxdepth, ils_kwargs=ils_kwargs)
+
+    def cp(
+        self, dst: Any, path1: Any, path2: Any, **options: Any
+    ) -> Operation[tuple[str, str], CpState]:
+        """`_flat_cp` from this view: its keys in batches."""
+        return _flat_cp(self, dst, path1, path2, **options)
+
+    def mv(
+        self, dst: Any, path1: Any, path2: Any, **options: Any
+    ) -> Operation[tuple[str, str], MvState]:
+        """`_flat_mv` from this view: its keys in batches."""
+        return _flat_mv(self, dst, path1, path2, **options)
 
     def rm_files(self, entries: list[dict[str, Any]]) -> Operation[str, RmState]:
         # The filesystem's batch deletion, unless given, by one request per batch.

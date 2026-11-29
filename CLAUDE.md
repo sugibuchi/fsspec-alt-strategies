@@ -62,14 +62,14 @@ code: read it before adding a strategy or a handler.
   `cp_batch_size` and `mv_batch_size` are declared there, each 1 by default. A primitive acts on one item.
 - `rm_files(entries)` deletes files a caller found: by default `common.rm_files._rm_each_file`, each by `rm_file`. A
   storage deleting many by one request overrides it with `rm_by_request`, and declares `rm_batch_size`.
-  `_flat_rm` sends it its keys in batches, and so do the moves copying within a storage that declares
+  `_flat_rm` sends it its keys in batches, and so does `_flat_mv` copying within a storage that declares
   `renames_files=False`. They read the size once the handler is open.
 - `rm_by_request`, `cp_by_request` and `mv_by_request`, in `common/`, and `SyncClientSupport.run_in_thread` are public:
   they are what a storage's handler calls. The strategies stay private.
 - `cp_files(transfers)` and `mv_files(transfers)` copy and move `FileTransfer`s within one storage, by default
   `common.cp_files._cp_each_file` and `_mv_each_file`. A storage overrides them with `cp_by_request` or
-  `mv_by_request`, and declares `cp_batch_size` or `mv_batch_size`. The recursive copies and moves within one storage
-  send them their files in batches, as the traversal plans them, unless the caller gives its own `cp_entry` or
+  `mv_by_request`, and declares `cp_batch_size` or `mv_batch_size`. `_flat_cp` and `_flat_mv` within one storage
+  send them their keys in batches, as the traversal plans them, unless the caller gives its own `cp_entry` or
   `mv_entry`. Each error is yielded as the storage raised it, the state's `current` naming its source.
 - `BaseFileSystem`, in `common/filesystem.py`, implements fsspec's API on a `FileOperationHandler`, a required
   argument. Nobody overrides its fsspec methods. Its recursive methods, such as `_rm` and `_copy`, run the handler's
@@ -123,7 +123,8 @@ code: read it before adding a strategy or a handler.
   - `parent=`, the destination's parent's entry, as `makedirs` returned it or an `info` found it. `cp_tree` and
     `mv_tree` take it too.
 
-  The copy's `tree.cp._Plan` keeps them, in its `made` and `missing`, which the pipeline adds to.
+  `tree.cp._Places` knows what placing the paths found, `path2` missing or existing. Below, each destination
+  directory, a `tree.cp._Dir`, keeps its own: what goes in it is told its `missing` and its `entry`.
 
   `makedirs` returns the entry of the directory made, or None. Every override of those primitives takes `missing` and
   `parent`, used or not.
@@ -171,7 +172,7 @@ code: read it before adding a strategy or a handler.
 - A wrapper of one library declares its profile, limits and batch sizes as class attributes. A `known_implementations`
   entry gives them only to the generic `FsspecTreeHandler` and `FsspecFlatHandler`. The latter wraps an object store:
   its `ils_recursive` lists by `find`.
-- A copy or move places a single path as fsspec's `copy` does, by `tree.cp._Plan`. A pattern's matches go under
+- A copy or move places a single path as fsspec's `copy` does, by `tree.cp._Places`. A pattern's matches go under
   the pattern's literal root, and a list's under their names, each as the traversal finds it: fsspec's common prefix
   of all the matches is known only at the end. Each path below a match goes by the destination's `join`, under its
   directory's map value.
@@ -230,21 +231,20 @@ code: read it before adding a strategy or a handler.
     `rm_batch_size`, in no order: a marker deleted while a key below it stayed leaves its directory implied.
 
   `FsspecFlatHandler` and `FlatView` choose `_flat_rm`. Never make `_tree_rm` batch, nor `_flat_rm` keep an order.
-- `cp` and `mv` each have a `PathAction` of their own, which only plans. Their operation consumes its events in
-  batches, by `tree.cp._Pipeline.outcomes`, as `_flat_rm`'s by `_FlatDeletion.outcomes`. The traversal holds at least
-  a batch of events unread.
-- `_tree_rm`'s and `_flat_rm`'s actions share `tree.rm._Deletion`: the state counted, each path's deletion, and the
-  outcomes yielded.
-- cp and mv schedule, then run, in `tree/cp.py`:
-  - `_Plan` reads the profile and where the paths given go, before the traversal starts;
-  - `_Schedule`, the `PathAction`, emits operations as dicts, e.g. `{"op": "mkdir_dst", ...}` or `{"op": "cp_file",
-    ...}`. Which ones depends on the task, the profile and whether both are one storage;
-  - `_Pipeline` runs each batch of them through four stages, each with a batch size: `_MakeDirs`, `_SendFiles`,
-    `_RemoveFiles` and `_RemoveDirs`. Each stage runs its operations, and passes the rest on.
+- `_tree_rm`'s and `_flat_rm`'s actions share `tree.rm._Deletion`: the state counted, and the outcomes yielded.
+- cp and mv have two strategies each, as rm does, in `tree/cp.py` and `tree/mv.py`. The source's handler chooses
+  them by overriding `cp` and `mv`: the destination may be any storage.
+  - `_tree_cp` and `_tree_mv`, for real directories, act in their map-reduce, `tree.cp._TreeCopy`: a destination
+    directory made as its files need it, each file as it is listed, and for a move each source directory after all
+    below it. They list by `VisitDirectory` alone, and never send batches;
+  - `_flat_cp` and `_flat_mv`, for an object store, only plan in theirs, `tree.cp._FlatCopy`, by `TraverseSubtree`
+    alone. It emits each operation, and its operation sends a round of them: the directories, then the keys, by
+    `cp_files` or `mv_files` in batches, then a move's sources and directories.
 
-  A decision about what to do goes in `_Schedule`, and how to send it in a stage.
-- A move within a storage declaring `renames_files=False` copies its files in batches, then deletes their sources in
-  batches of `rm_batch_size`. Elsewhere, each file moves by `mv_file`, or by its batch strategy.
+  Both share `tree.cp._Copy`: `_Places` places each match, and a path below one goes under its directory's `_Dir`.
+  `FsspecFlatHandler` and `FlatView` choose the flat ones. Never make `_tree_cp` batch.
+- `_flat_mv` within a storage declaring `renames_files=False` copies its keys in batches, then deletes their sources in
+  batches of `rm_batch_size`. Elsewhere, each file moves by `mv_file`, or by `mv_files` in batches.
 ### Packages
 
 - Never use names suggesting ownership of fsspec's fundamentals, such as "base" or "core" packages of fsspec.
