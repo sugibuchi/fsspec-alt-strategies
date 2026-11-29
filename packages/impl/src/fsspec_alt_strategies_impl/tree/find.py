@@ -10,8 +10,8 @@ whole trees. `_tree_find` lists the tree on `common.tree`'s traversal: by one
 `_read` runs the strategies that only read, find, glob and du, on the
 traversal, and handles a tree's root as fsspec's ``_find`` does.
 
-This module depends on `walk`, and `glob`, `handler`, `operation`, `paths`
-and `tree` of `common`.
+This module depends on `walk`, and `glob`, `handler`, `operation` and
+`tree` of `common`.
 """
 
 from __future__ import annotations
@@ -22,9 +22,8 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from fsspec_alt_strategies.states import DuState, FindState, GlobState
 
-from ..common.glob import PathAction
+from ..common.glob import PathAction, _check_maxdepth
 from ..common.operation import Operation
-from ..common.paths import _check_maxdepth
 from ..common.tree import TreeTraversal
 from .walk import _MAX_RUNNING, _root_task
 

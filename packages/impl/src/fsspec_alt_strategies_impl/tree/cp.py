@@ -10,7 +10,7 @@ listing finds them, and its ``reduce`` cleans up each source directory a move
 emptied. The traversal's order is theirs, and its parallelism too.
 `flat.cp`'s are the ones for object stores.
 
-This module depends on `walk`, and `cp`, `glob`, `operation`, `paths`, `rm`,
+This module depends on `walk`, and `cp`, `glob`, `operation`, `rm`,
 `transfer` and `tree` of `common`.
 """
 
@@ -35,9 +35,8 @@ from ..common.cp import (
     _top,
     _unlisted,
 )
-from ..common.glob import VisitDirectory
+from ..common.glob import VisitDirectory, _check_maxdepth
 from ..common.operation import Operation
-from ..common.paths import _check_maxdepth
 from ..common.rm import _check_found
 from ..common.transfer import _moves_of, _transfer_of
 from ..common.tree import TreeTraversal

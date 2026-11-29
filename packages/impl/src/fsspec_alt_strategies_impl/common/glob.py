@@ -89,6 +89,12 @@ OnError = Literal["omit", "raise"] | Callable[[Exception], object] | None
 """What becomes of a listing's error, as fsspec's walk takes ``on_error``: see `_TraversalTask._listing_failed`."""
 
 
+def _check_maxdepth(maxdepth: int | None) -> None:
+    """Raise ValueError for a ``maxdepth`` below 1, as fsspec's walk does."""
+    if maxdepth is not None and maxdepth < 1:
+        raise ValueError(f"maxdepth must be at least 1: {maxdepth}")
+
+
 class PathAction:
     """What an operation does on each path a traversal visits: the strategy is the task's.
 

@@ -20,8 +20,8 @@ nothing, e.g. ``data`` for ``data/**/*.csv``, is listed by one recursive
 Several patterns are matched in one walk per tree: a directory is listed once if
 any of them can match in it, and each path is matched with all of them.
 
-This module depends on `find` and `walk`, and `operation`, `paths` and `patterns` of
-`common`.
+This module depends on `find` and `walk`, and `glob`, `operation` and `patterns`
+of `common`.
 """
 
 from __future__ import annotations
@@ -33,8 +33,8 @@ from typing import TYPE_CHECKING, Any
 
 from fsspec_alt_strategies.states import GlobState
 
+from ..common.glob import _check_maxdepth
 from ..common.operation import Operation
-from ..common.paths import _check_maxdepth
 from ..common.patterns import _Search, _search_roots, _shared_start
 from .find import _Found, _read
 from .walk import _MAX_RUNNING

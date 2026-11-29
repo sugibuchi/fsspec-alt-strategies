@@ -9,8 +9,8 @@ finds it, and each directory in its reduce, once all below it is gone. The
 traversal's order is the deletion's, and its parallelism too. `flat.rm`'s
 `_flat_rm` is the one for object stores.
 
-This module depends on `glob` and `walk`, and `glob`, `operation`, `paths`,
-`rm` and `tree` of `common`.
+This module depends on `glob` and `walk`, and `glob`, `operation`,
+`patterns`, `rm` and `tree` of `common`.
 """
 
 from __future__ import annotations
@@ -21,9 +21,8 @@ from typing import TYPE_CHECKING, Any
 
 from fsspec_alt_strategies.states import RmState
 
-from ..common.glob import VisitDirectory
+from ..common.glob import VisitDirectory, _check_maxdepth
 from ..common.operation import Operation
-from ..common.paths import _check_maxdepth
 from ..common.patterns import _search_roots
 from ..common.rm import _check_found, _Deletion
 from ..common.tree import TreeTraversal

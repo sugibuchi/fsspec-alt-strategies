@@ -11,8 +11,7 @@
 - bottom up, a directory after all of those below it, by `_WalkBottomUp`,
   which emits each directory as `common.glob`'s tasks reduce it.
 
-This module depends on `glob`, `handler`, `operation`, `paths` and `tree` of
-`common`.
+This module depends on `glob`, `handler`, `operation` and `tree` of `common`.
 """
 
 from __future__ import annotations
@@ -30,10 +29,10 @@ from ..common.glob import (
     PathAction,
     TraverseSubtree,
     VisitDirectory,
+    _check_maxdepth,
     _TraversalTask,
 )
 from ..common.operation import Operation
-from ..common.paths import _check_maxdepth, _triples
 from ..common.tree import TreeTraversal
 
 if TYPE_CHECKING:
@@ -49,6 +48,22 @@ __all__: list[str] = []
 _MAX_RUNNING = 64
 
 _Walked = tuple[str, dict[str, Any], dict[str, Any]]
+
+
+def _triples(
+    directory: str, entries: list[dict[str, Any]], detail: bool
+) -> tuple[str, Any, Any]:
+    """A directory's ``(path, dirs, files)``, as fsspec's ``walk`` yields them."""
+    dirs: dict[str, Any] = {}
+    files: dict[str, Any] = {}
+    for entry in entries:
+        name = entry["name"].rstrip("/").rsplit("/", 1)[-1]
+        (dirs if entry["type"] == "directory" else files)[name] = entry
+
+    if detail:
+        return directory, dirs, files
+    else:
+        return directory, list(dirs), list(files)
 
 
 def _tree_walk(

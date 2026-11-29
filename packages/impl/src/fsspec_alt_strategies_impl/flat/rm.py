@@ -9,7 +9,7 @@ batches of ``rm_batch_size``, as they come. No order needs keeping.
 `tree.rm`'s `_tree_rm` is the one for real directories.
 
 This module depends on `glob`, `handler` and `walk` of `tree`, and `glob`,
-`operation`, `paths`, `rm`, `strategy` and `tree` of `common`.
+`operation`, `rm`, `strategy` and `tree` of `common`.
 """
 
 from __future__ import annotations
@@ -20,9 +20,8 @@ from typing import TYPE_CHECKING, Any
 
 from fsspec_alt_strategies.states import RmState
 
-from ..common.glob import TraverseSubtree
+from ..common.glob import TraverseSubtree, _check_maxdepth
 from ..common.operation import Operation
-from ..common.paths import _check_maxdepth
 from ..common.patterns import _search_roots, _shared_start
 from ..common.rm import _check_found, _Deletion
 from ..common.strategy import _check_batch_size

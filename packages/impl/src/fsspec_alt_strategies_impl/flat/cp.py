@@ -10,7 +10,7 @@ a round's keys in batches, by ``cp_files`` or ``mv_files``, then cleans up
 in batches. `tree.cp`'s are the ones for real directories.
 
 This module depends on `walk` of `tree`, and `cp`, `glob`, `handler`,
-`operation`, `paths`, `patterns`, `rm`, `strategy`, `transfer` and `tree` of
+`operation`, `patterns`, `rm`, `strategy`, `transfer` and `tree` of
 `common`.
 """
 
@@ -36,10 +36,9 @@ from ..common.cp import (
     _top,
     _unlisted,
 )
-from ..common.glob import TraverseSubtree
+from ..common.glob import TraverseSubtree, _check_maxdepth
 from ..common.handler import FileTransfer, StoragePath
 from ..common.operation import Operation
-from ..common.paths import _check_maxdepth
 from ..common.patterns import _shared_start
 from ..common.rm import _check_found
 from ..common.strategy import _check_batch_size

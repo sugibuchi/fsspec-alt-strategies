@@ -7,8 +7,7 @@ each file's size with a request of its own. `_tree_du` adds up the sizes the
 listings already give, as a map-reduce on `common.tree`'s traversal, by
 `_Du`: a file's value is its size, a directory's the sum of its items'.
 
-This module depends on `find` and `walk`, and `glob`, `operation` and `paths`
-of `common`.
+This module depends on `find` and `walk`, and `glob` and `operation` of`n`common`.
 """
 
 from __future__ import annotations
@@ -19,8 +18,8 @@ from typing import TYPE_CHECKING, Any
 
 from fsspec_alt_strategies.states import DuState
 
+from ..common.glob import _check_maxdepth
 from ..common.operation import Operation
-from ..common.paths import _check_maxdepth
 from .find import _listed, _read, _Reading
 from .walk import _MAX_RUNNING
 
