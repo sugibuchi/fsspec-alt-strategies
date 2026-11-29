@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from fsspec_alt_strategies.states import RmState
 
-from ..common.glob import PathAction, TraverseSubtree, VisitDirectory, _no_values
+from ..common.glob import PathAction, TraverseSubtree, VisitDirectory
 from ..common.operation import Operation
 from ..common.paths import _check_maxdepth
 from ..common.patterns import _Search
@@ -137,7 +137,14 @@ def _tree_rm(
             missing_raises=single,
         )
         tasks, _ = _match_tasks(
-            engine, deletion, handler, path, maxdepth, _RootDirectory, ils_kwargs
+            engine,
+            deletion,
+            handler,
+            path,
+            maxdepth,
+            VisitDirectory,
+            ils_kwargs,
+            missing_raises=single,
         )
         events = engine.events(tasks)
         async with aclosing(events):
@@ -228,8 +235,9 @@ def _flat_rm(
             handler,
             path,
             maxdepth,
-            _RootSubtree,
+            TraverseSubtree,
             ils_kwargs,
+            missing_raises=single,
             # Narrowed to what every match starts with, where the storage lists so.
             narrowed=handler.profile.recursive_ls_with_prefix is True,
         )
@@ -251,6 +259,7 @@ def _match_tasks(
     task: Callable[..., PathTask],
     ils_kwargs: dict[str, Any] | None,
     *,
+    missing_raises: bool,
     narrowed: bool = False,
     known: dict[str, Entry] | None = None,
 ) -> tuple[list[PathTask], set[str]]:
@@ -283,6 +292,7 @@ def _match_tasks(
                 patterns=group,
                 maxdepth=maxdepth,
                 expand=True,
+                missing_raises=missing_raises,
                 ils_kwargs=ils_kwargs,
                 **options,
             )
@@ -294,34 +304,6 @@ def _check_found(op: Operation[Any, Any], found: bool, path: Any) -> None:
     """Raise FileNotFoundError if nothing matched was found, as fsspec does, unless an error may have hidden it."""
     if not found and not op.state.errors and not op.cancelling():
         raise FileNotFoundError(path)
-
-
-class _TraversalRoot(PathTask):
-    """A deletion's root: a file, or missing, as its listing finds it."""
-
-    async def run(self) -> Any:
-        task = cast("Any", self)
-        try:
-            return await super().run()  # type: ignore[safe-super]
-        except NotADirectoryError:
-            # A file: deleted alone, if a path names it.
-            entry = {**task.entry, "type": "file"}
-            if not task._matched(entry):
-                return None
-            value = await task.action.map(entry, True, None)
-            return await task.action.reduce(entry, True, value, _no_values())
-        except FileNotFoundError:
-            if task.action.missing_raises:
-                raise  # The one path given, as fsspec's rm raises.
-            return None  # Matches nothing.
-
-
-class _RootDirectory(_TraversalRoot, VisitDirectory):
-    """A root of `_tree_rm`, listed a directory per ``ils``."""
-
-
-class _RootSubtree(_TraversalRoot, TraverseSubtree):
-    """A root of `_flat_rm`, listed by one ``ils_recursive``."""
 
 
 def _found(op: Operation[str, RmState], count: int) -> None:

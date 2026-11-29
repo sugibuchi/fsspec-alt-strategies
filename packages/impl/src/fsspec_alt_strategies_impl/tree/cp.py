@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING, Any, cast
 from fsspec_alt_strategies.profile import UNKNOWN
 from fsspec_alt_strategies.states import CpState, MvState
 
-from ..common.glob import PathAction
+from ..common.glob import PathAction, TraverseSubtree, VisitDirectory
 from ..common.handler import FileTransfer, StoragePath
 from ..common.operation import Operation
 from ..common.paths import _check_maxdepth
@@ -44,14 +44,7 @@ from ..common.patterns import _Search
 from ..common.strategy import _check_batch_size
 from ..common.transfer import _transfer_of
 from ..common.tree import TreeTraversal, _write
-from .rm import (
-    _check_found,
-    _consumed,
-    _Key,
-    _match_tasks,
-    _RootDirectory,
-    _RootSubtree,
-)
+from .rm import _check_found, _consumed, _Key, _match_tasks
 from .walk import _MAX_RUNNING
 
 if TYPE_CHECKING:
@@ -289,6 +282,7 @@ def _transfers(
             maxdepth,
             _root,
             ils_kwargs,
+            missing_raises=schedule.missing_raises,
             narrowed=src.profile.recursive_ls_with_prefix is True,
             known=plan.known,
         )
@@ -321,16 +315,16 @@ def _root(
     action: PathAction,
     handler: TreeFileOperationHandler,
     **options: Any,
-) -> _RootDirectory | _RootSubtree:
+) -> VisitDirectory | TraverseSubtree:
     """A tree's root task, as `walk._root_task` chooses it by the profile: one listing where it streams right."""
     if options.get("prefix") is not None:
-        return _RootSubtree(engine, entry, action, handler, **options)
+        return TraverseSubtree(engine, entry, action, handler, **options)
     declared = handler.profile.recursive_ls is True
-    root = _RootDirectory(
+    root = VisitDirectory(
         engine, entry, action, handler, use_one_listing=declared, **options
     )
     if declared and root._whole(entry):
-        return _RootSubtree(engine, entry, action, handler, **options)
+        return TraverseSubtree(engine, entry, action, handler, **options)
     return root
 
 

@@ -23,11 +23,26 @@ step, never across the whole: see `_TraversalTask._listing`. ``maxdepth``
 bounds the directories listed, as fsspec's walk counts it.
 
 With ``expand``, a match takes all below it, as fsspec's ``_expand_path``
-with ``recursive=True`` expands it: every path below is matched, and
-``maxdepth`` counts from each match, not from the root. A path matched
-without wildcards has ``maxdepth`` levels below it, as fsspec's find walks
-it, and a pattern's match one less, as fsspec's glob counted that level
-already. A match below another counts as the outer one's.
+with ``recursive=True`` expands it for rm, copy and mv: they act on a
+directory's tree, where a pattern names only the directory.
+
+- Every path below a match is matched, whatever the patterns say. A
+  directory only on the way to the matches is not, and the patterns alone
+  decide whether it is listed.
+- ``maxdepth`` counts from each match, not from the root. A path matched
+  without wildcards has ``maxdepth`` levels below it, as fsspec's find walks
+  it. A pattern's match has one less, as fsspec's glob counted that level
+  already: with 1, the match goes alone.
+- Each directory passes its levels left, less one, to its items, as
+  ``above``. One with none left is matched, but not listed.
+- A match below another counts as the outer one's: its patterns are not
+  read again, and each path is visited once.
+- A match with no ``maxdepth`` has nothing pruned below it: a
+  `TraverseSubtree` may list it whole, and the action may take it whole by
+  `PathAction.descends`.
+- A root that is a file is mapped and reduced alone, if a path matches it.
+  A root missing matches nothing, or raises with ``missing_raises``, as the
+  one path given to fsspec's rm or copy does.
 
 An error of the action ends the path's task. Below a `VisitDirectory`, the
 other items run on, then its `reduce` is skipped, and the error goes up in an
@@ -180,6 +195,7 @@ class _TraversalTask(PathTask):
         parent_value: Any = None,
         expand: bool = False,
         above: float | None = None,
+        missing_raises: bool = False,
     ) -> None:
         super().__init__(engine, entry["name"])
         self.entry = entry
@@ -198,6 +214,8 @@ class _TraversalTask(PathTask):
         # With expand, the levels left below the directory the path is in,
         # under a match: None where none is above it.
         self.above = above
+        # With expand, whether a root missing raises, else matches nothing.
+        self.missing_raises = missing_raises
         self.on_error = on_error
         # The root's segments counted: a path's depth is the segments it has more.
         self.top = len(self._segments(entry["name"])) if top is None else top
@@ -207,6 +225,27 @@ class _TraversalTask(PathTask):
         self._listing_error: Exception | None = None
         # A recursive listing's prefix: see TraverseSubtree.
         self.prefix: str | None = None
+
+    async def run(self) -> Any:
+        if not self.expand or self._group is not None:
+            return await self._traverse()
+        try:
+            return await self._traverse()
+        except NotADirectoryError:
+            # A root that is a file: reduced alone, if a path names it.
+            entry = {**self.entry, "type": "file"}
+            if not self._matched(entry):
+                return None
+            value = await self.action.map(entry, True, None)
+            return await _reduce(self.action, entry, True, value, _no_values())
+        except FileNotFoundError:
+            if self.missing_raises:
+                raise  # The one path given, as fsspec's rm and copy raise.
+            return None  # Matches nothing.
+
+    async def _traverse(self) -> Any:
+        """The path traversed: its root's listing error raised."""
+        raise NotImplementedError
 
     def _options(self) -> dict[str, Any]:
         """What a task below this one is made with, as it was."""
@@ -378,7 +417,7 @@ class VisitDirectory(_TraversalTask):
         super().__init__(engine, entry, action, handler, **options)
         self.use_one_listing = use_one_listing
 
-    async def run(self) -> Any:
+    async def _traverse(self) -> Any:
         entry = self.entry
         match = self._matched(entry, self.above)
         value = self._value = await self.action.map(entry, match, self.parent_value)
@@ -513,7 +552,7 @@ class TraverseSubtree(_TraversalTask):
         # the listing is then narrowed to it, by ils_recursive with prefix.
         self.prefix = prefix
 
-    async def run(self) -> Any:
+    async def _traverse(self) -> Any:
         # Listed as the task starts: one pending, or cancelled, holds nothing.
         entries = self._listing(recursive=True)
         try:
