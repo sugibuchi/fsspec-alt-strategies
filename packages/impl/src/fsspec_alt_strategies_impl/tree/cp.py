@@ -16,7 +16,6 @@ This module depends on `walk`, and `cp`, `glob`, `operation`, `paths`, `rm`,
 
 from __future__ import annotations
 
-import asyncio
 from contextlib import aclosing
 from glob import has_magic
 from typing import TYPE_CHECKING, Any
@@ -295,8 +294,8 @@ class _Dir:
     """A destination directory: the ``map`` value of the source directory filling it.
 
     ``made`` is True once made or known to exist, None once failing to be,
-    and False before: meanwhile, the task making it. ``way`` is whether its
-    source is only on the way to the matches.
+    and False before. ``way`` is whether its source is only on the way to the
+    matches.
     """
 
     __slots__ = ("entry", "made", "source", "target", "way")
@@ -306,7 +305,7 @@ class _Dir:
     ) -> None:
         self.source = source  # Named by its error.
         self.target = target
-        self.made: bool | asyncio.Future[bool] | None = made
+        self.made: bool | None = made
         self.entry: Entry | None = None
         self.way = way
 
@@ -315,10 +314,11 @@ class _TreeCopy(PathAction):
     """`_tree_cp`'s and `_tree_mv`'s map-reduce, which acts.
 
     ``map`` places each path: a match by the `_Placement`, a path below one
-    under its directory. It copies or moves a file, its destination
-    directory made once first, where the destination requires it: its value
-    is whether it went. ``reduce`` makes an empty directory, and for a move deletes the
-    source directory once all in it went: its value is whether all went,
+    under its directory, and copies or moves a file, its value whether it
+    went. ``visit_child`` makes a destination directory before its first
+    file, where the destination requires it. ``reduce`` makes an empty
+    directory, and for a move deletes
+    the source directory once all in it went: its value is whether all went,
     False keeping each above it. Each outcome is emitted as the traversal's
     event as its request ends.
     """
@@ -373,13 +373,10 @@ class _TreeCopy(PathAction):
         return directory
 
     async def made(self, directory: _Dir) -> bool:
-        """Make a destination directory once, by the first to need it: whether it is there."""
+        """Make a destination directory, unless it is made: whether it is there."""
         if directory.made is False:
-            directory.made = asyncio.ensure_future(self.mkdir(directory))
-        made = directory.made
-        if isinstance(made, asyncio.Future):
-            return await asyncio.shield(made)
-        return made is True
+            directory.made = True if await self.mkdir(directory) else None
+        return directory.made is True
 
     async def mkdir(self, directory: _Dir) -> bool:
         """Make a destination directory by ``makedirs``: whether it is made, its error emitted."""
@@ -450,8 +447,23 @@ class _TreeCopy(PathAction):
             return await self.copy(entry, target, parent)
         if self.whole and not below:
             return await self.copy_match(entry, target, parent)
-        # Made as its first file needs it, or once found empty.
+        # Made before its first file, in visit_child, or once found empty.
         return self.directory(name, target)
+
+    async def visit_child(self, entry: Entry, parent_value: Any) -> bool:
+        """Make a destination directory before its first file goes in it, where the destination requires it: whether it is there.
+
+        Its listing told it is a directory, and the items are visited in
+        turn: it is made once. One holding only directories is made by
+        theirs, ``makedirs`` making parents.
+        """
+        if (
+            not isinstance(parent_value, _Dir)
+            or not self.rules.parents_required
+            or entry["type"] == "directory"
+        ):
+            return True
+        return await self.made(parent_value)
 
     def parent_of(self, name: str, target: StoragePath, way: Any) -> _Dir:
         """The destination directory a match goes in: path2's, else its way's where it maps there."""
@@ -465,7 +477,7 @@ class _TreeCopy(PathAction):
         return self.directory(name, StoragePath(parent))
 
     async def copy(self, entry: Entry, target: StoragePath, parent: _Dir) -> bool:
-        """Copy or move a file into its destination directory, made first where required: whether it went."""
+        """Copy or move a file into its destination directory, made first where required, and not yet: whether it went."""
         self.found = True
         _count(self.op, files_found=1)
         if self.rules.parents_required and not await self.made(parent):
