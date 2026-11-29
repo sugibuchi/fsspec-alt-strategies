@@ -205,7 +205,7 @@ class PathOperation(PathAction):
         the storage.
         """
 
-        async def limited() -> bool:
+        async def run_with_op_limit() -> bool:
             async with self.handler.operation_limit:
                 if self.op.cancelling():
                     coro.close()
@@ -213,10 +213,10 @@ class PathOperation(PathAction):
                 await coro
                 return True
 
-        return await self.run_to_end(limited())
+        return await self.run_to_end(run_with_op_limit())
 
     @staticmethod
-    async def run_to_end(request: Coroutine[Any, Any, _T]) -> _T:
+    async def run_to_end(coro: Coroutine[Any, Any, _T]) -> _T:
         """Run a request changing the storage, e.g. a deletion, to its end, even when cancelled.
 
         A task closed cancels its requests, so that it stops at once. A
@@ -225,7 +225,7 @@ class PathOperation(PathAction):
         CancelledError. Its outcome is lost to the caller, but the storage is
         left as it says.
         """
-        task = asyncio.ensure_future(request)
+        task = asyncio.ensure_future(coro)
         try:
             return await asyncio.shield(task)
         except asyncio.CancelledError:
