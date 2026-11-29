@@ -36,7 +36,7 @@ from .glob import _search_roots, _shared_start
 from .walk import _MAX_RUNNING
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Sequence
 
     from ..common.handler import Entry, StoragePath
     from .handler import TreeFileOperationHandler
@@ -134,16 +134,21 @@ def _tree_rm(
             and handler.profile.deletes_directories is True,
             missing_raises=single,
         )
-        tasks, _ = _match_tasks(
-            engine,
-            deletion,
-            handler,
-            path,
-            maxdepth,
-            VisitDirectory,
-            ils_kwargs,
-            missing_raises=single,
-        )
+        # Each match takes all below it, maxdepth counted from it.
+        tasks = [
+            VisitDirectory(
+                engine,
+                {"name": root, "type": "directory"},
+                deletion,
+                handler,
+                patterns=group,
+                maxdepth=maxdepth,
+                expand=True,
+                missing_raises=single,
+                ils_kwargs=ils_kwargs,
+            )
+            for root, group in _search_roots(handler, path, maxdepth=maxdepth)
+        ]
         outcomes = deletion.outcomes(engine, tasks)
         async with aclosing(outcomes):
             async for event in outcomes:
@@ -228,18 +233,26 @@ def _flat_rm(
             emptied=maxdepth is None,
             missing_raises=single,
         )
-        tasks, deletion.tops = _match_tasks(
-            engine,
-            deletion,
-            handler,
-            path,
-            maxdepth,
-            TraverseSubtree,
-            ils_kwargs,
-            missing_raises=single,
-            # Narrowed to what every match starts with, where the storage lists so.
-            narrowed=handler.profile.recursive_ls_with_prefix is True,
-        )
+        roots = _search_roots(handler, path, maxdepth=maxdepth)
+        deletion.tops = {root for root, _ in roots}
+        narrowed = handler.profile.recursive_ls_with_prefix is True
+        # Each match takes all below it, maxdepth counted from it.
+        tasks = [
+            TraverseSubtree(
+                engine,
+                {"name": root, "type": "directory"},
+                deletion,
+                handler,
+                patterns=group,
+                maxdepth=maxdepth,
+                expand=True,
+                missing_raises=single,
+                ils_kwargs=ils_kwargs,
+                # Narrowed to what every match starts with, where the storage lists so.
+                prefix=_shared_start([s.literal for s in group]) if narrowed else None,
+            )
+            for root, group in roots
+        ]
         outcomes = deletion.outcomes(engine, tasks)
         async with aclosing(outcomes):
             async for event in outcomes:
@@ -247,52 +260,6 @@ def _flat_rm(
         _check_found(op, deletion.found, path)
 
     return Operation(run, RmState(directories_deleted=0))
-
-
-def _match_tasks(
-    engine: TreeTraversal,
-    action: PathAction,
-    handler: TreeFileOperationHandler,
-    path: StoragePath | Sequence[StoragePath],
-    maxdepth: int | None,
-    task: Callable[..., PathTask],
-    ils_kwargs: dict[str, Any] | None,
-    *,
-    missing_raises: bool,
-    narrowed: bool = False,
-    known: dict[str, Entry] | None = None,
-) -> tuple[list[PathTask], set[str]]:
-    """A task per tree the paths are in, as `_tree_glob` walks them, each match taking all below it: and the trees' roots.
-
-    Each path is matched as `_tree_glob` matches it, and the tasks
-    ``expand`` each match, ``maxdepth`` counted from it, as fsspec's
-    ``_expand_path`` does. A root's entry is as ``known`` gives it, else a
-    directory's, its listing telling what it is. ``narrowed`` lists a tree by
-    what its matches start with.
-    """
-    tasks: list[PathTask] = []
-    tops: set[str] = set()
-    for root, group in _search_roots(handler, path, maxdepth=maxdepth):
-        tops.add(root)
-        options: dict[str, Any] = {}
-        if narrowed:
-            options["prefix"] = _shared_start([s.literal for s in group])
-        entry = (known or {}).get(root) or {"name": root, "type": "directory"}
-        tasks.append(
-            task(
-                engine,
-                entry,
-                action,
-                handler,
-                patterns=group,
-                maxdepth=maxdepth,
-                expand=True,
-                missing_raises=missing_raises,
-                ils_kwargs=ils_kwargs,
-                **options,
-            )
-        )
-    return tasks, tops
 
 
 def _check_found(op: Operation[Any, Any], found: bool, path: Any) -> None:
@@ -330,7 +297,7 @@ class _Deletion(PathAction):
         self.found = False
 
     def outcomes(
-        self, engine: TreeTraversal, tasks: list[PathTask]
+        self, engine: TreeTraversal, tasks: Iterable[PathTask]
     ) -> AsyncGenerator[Any]:
         """Run the traversal: the deletions' outcomes, and the events it passes on, e.g. a listing's error."""
         raise NotImplementedError
@@ -385,7 +352,7 @@ class _TreeDeletion(_Deletion):
         self.use_rm_tree = use_rm_tree
 
     def outcomes(
-        self, engine: TreeTraversal, tasks: list[PathTask]
+        self, engine: TreeTraversal, tasks: Iterable[PathTask]
     ) -> AsyncGenerator[Any]:
         return engine.events(tasks)
 
@@ -512,7 +479,7 @@ class _FlatDeletion(_Deletion):
         return self.handler.segments(name)
 
     async def outcomes(
-        self, engine: TreeTraversal, tasks: list[PathTask]
+        self, engine: TreeTraversal, tasks: Iterable[PathTask]
     ) -> AsyncGenerator[Any]:
         """The outcomes of the keys and markers the traversal emits, deleted a batch at a time.
 

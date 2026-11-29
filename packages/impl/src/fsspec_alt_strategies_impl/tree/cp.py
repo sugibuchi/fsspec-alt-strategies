@@ -44,11 +44,12 @@ from ..common.patterns import _Search
 from ..common.strategy import _check_batch_size
 from ..common.transfer import _transfer_of
 from ..common.tree import TreeTraversal, _write
-from .rm import _check_found, _Key, _match_tasks
+from .glob import _search_roots, _shared_start
+from .rm import _check_found, _Key
 from .walk import _MAX_RUNNING
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Sequence
 
     from ..common.handler import Entry, StorageHandler
     from ..common.transfer import _Transfer
@@ -275,18 +276,27 @@ def _transfers(
             whole=plan.whole and not (isinstance(path1, str) and path1.endswith("/")),
             missing_raises=isinstance(path1, str) and not has_magic(path1),
         )
-        tasks, schedule.tops = _match_tasks(
-            engine,
-            schedule,
-            src,
-            path1,
-            maxdepth,
-            _root,
-            ils_kwargs,
-            missing_raises=schedule.missing_raises,
-            narrowed=src.profile.recursive_ls_with_prefix is True,
-            known=plan.known,
-        )
+        roots = _search_roots(src, path1, maxdepth=maxdepth)
+        schedule.tops = {root for root, _ in roots}
+        narrowed = src.profile.recursive_ls_with_prefix is True
+        # Each match takes all below it, maxdepth counted from it. A root's
+        # entry is the plan's, else a directory's, its listing telling what it is.
+        tasks = [
+            _root(
+                engine,
+                plan.known.get(root) or {"name": root, "type": "directory"},
+                schedule,
+                src,
+                patterns=group,
+                maxdepth=maxdepth,
+                expand=True,
+                missing_raises=schedule.missing_raises,
+                ils_kwargs=ils_kwargs,
+                # Narrowed to what every match starts with, where the storage lists so.
+                prefix=_shared_start([s.literal for s in group]) if narrowed else None,
+            )
+            for root, group in roots
+        ]
         outcomes = _Pipeline(op, plan, transfer).outcomes(engine, tasks)
         try:
             async with aclosing(outcomes):
@@ -315,11 +325,13 @@ def _root(
     entry: Entry,
     action: PathAction,
     handler: TreeFileOperationHandler,
+    *,
+    prefix: str | None,
     **options: Any,
 ) -> VisitDirectory | TraverseSubtree:
     """A tree's root task, as `walk._root_task` chooses it by the profile: one listing where it streams right."""
-    if options.get("prefix") is not None:
-        return TraverseSubtree(engine, entry, action, handler, **options)
+    if prefix is not None:
+        return TraverseSubtree(engine, entry, action, handler, prefix=prefix, **options)
     declared = handler.profile.recursive_ls is True
     root = VisitDirectory(
         engine, entry, action, handler, use_one_listing=declared, **options
@@ -958,7 +970,7 @@ class _Pipeline:
         ]
 
     async def outcomes(
-        self, engine: TreeTraversal, tasks: list[PathTask]
+        self, engine: TreeTraversal, tasks: Iterable[PathTask]
     ) -> AsyncGenerator[Any]:
         """Run the traversal planning the operations, and `consume` each batch of its events: the outcomes.
 
