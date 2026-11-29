@@ -348,7 +348,7 @@ async def test_an_event_emitted_waits_for_room() -> None:
     async def emit(task: _Call) -> None:
         for i in range(6):
             await task._emit_event(i)
-            sizes.append(len(engine._events))
+            sizes.append(engine._events.qsize())
 
     engine = TreeTraversal(max_running=1, max_events=2)
     seen = []
@@ -417,7 +417,7 @@ async def test_a_failure_unread_is_raised_closing() -> None:
     await failed.wait()
     for _ in range(3):
         await asyncio.sleep(0)  # Until b's failure is queued, past the limit.
-    assert len(engine._events) > engine.max_events
+    assert engine._events.qsize() > engine.max_events
     # The caller closes before reading it: closing raises it.
     with pytest.raises(BaseExceptionGroup) as raised:
         await events.aclose()
