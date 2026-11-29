@@ -37,7 +37,7 @@ from ..common.cp import (
     _top,
     _unlisted,
 )
-from ..common.glob import PathAction, TraverseSubtree, VisitDirectory
+from ..common.glob import PathAction, TraverseSubtree
 from ..common.handler import FileTransfer, StoragePath
 from ..common.operation import Operation
 from ..common.paths import _check_maxdepth
@@ -241,8 +241,11 @@ def _flat_copies(
             batch_size=getattr(src, sizes[0]) if sizes else 0,
             copies=copies,
         )
+        use_prefix = src.profile.recursive_ls_with_prefix is True
+        # One listing per tree, narrowed to what every match starts with where
+        # the storage lists so. A file given, its entry known, sends none.
         tasks = [
-            _root_task(
+            TraverseSubtree(
                 engine,
                 placement.known or {"name": root, "type": "directory"},
                 copy,
@@ -252,6 +255,9 @@ def _flat_copies(
                 expand=True,
                 missing_raises=single,
                 ils_kwargs=ils_kwargs,
+                prefix=_shared_start([s.literal for s in group])
+                if use_prefix
+                else None,
             )
             for root, group in roots
         ]
@@ -270,25 +276,6 @@ def _flat_copies(
         _check_found(op, copy.found, path1)
 
     return Operation(run, state)
-
-
-def _root_task(
-    engine: TreeTraversal,
-    entry: Entry,
-    copy: _FlatCopy,
-    src: TreeFileOperationHandler,
-    **options: Any,
-) -> VisitDirectory | TraverseSubtree:
-    """A tree's task: one ``ils_recursive``, narrowed to what every match starts with where the storage lists so.
-
-    A file given, its entry known, tells it all, with no listing.
-    """
-    if entry["type"] != "directory":
-        return VisitDirectory(engine, entry, copy, src, **options)
-    use_prefix = src.profile.recursive_ls_with_prefix is True
-    literals = [s.literal for s in options["patterns"]]
-    prefix = _shared_start(literals) if use_prefix else None
-    return TraverseSubtree(engine, entry, copy, src, prefix=prefix, **options)
 
 
 class _Dir:
