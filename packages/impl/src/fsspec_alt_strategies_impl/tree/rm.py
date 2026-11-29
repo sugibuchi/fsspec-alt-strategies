@@ -30,7 +30,7 @@ from ..common.tree import TreeTraversal
 from .walk import _MAX_RUNNING
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+    from collections.abc import AsyncGenerator, Callable, Coroutine, Sequence
 
     from ..common.handler import Entry, StoragePath
     from .handler import TreeFileOperationHandler
@@ -224,7 +224,7 @@ class _TreeDeletion(_Deletion):
 
     async def delete(
         self,
-        func: Callable[[Entry], Awaitable[Any]],
+        func: Callable[[Entry], Coroutine[Any, Any, Any]],
         entry: Entry,
         *,
         directory: bool,
@@ -237,21 +237,18 @@ class _TreeDeletion(_Deletion):
         """
         entry = {**entry, "name": self.handler.trim(entry["name"])}
 
-        async def run() -> None:
-            try:
-                await func(entry)
-            except FileNotFoundError:
-                if directory:
-                    raise
-            self.counted(files=not directory, directories=directory)
-
         try:
-            sent = await self.fs_operation(run())
+            sent = await self.fs_operation(func(entry))
         except FileNotFoundError:
-            return ()
+            if directory:
+                return ()
+            sent = True  # A file already gone is deleted.
         except Exception as error:
             return (entry, error)
-        return ("deleted", entry["name"], directory) if sent else None
+        if not sent:
+            return None
+        self.counted(files=not directory, directories=directory)
+        return ("deleted", entry["name"], directory)
 
     async def emitted(self, outcome: Any) -> bool:
         """Emit an outcome, if any: whether the path is gone."""
