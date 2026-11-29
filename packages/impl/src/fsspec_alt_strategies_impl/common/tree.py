@@ -325,11 +325,13 @@ class TreeTraversal:
         self._added = itertools.count()
         self._running_tasks: set[PathTask] = set()
         self._waiting_tasks: set[PathTask] = set()
-        # Unbounded: _emit_event waits for room itself, the traversal's own
-        # events never.
-        self._events: asyncio.Queue[Any] = asyncio.Queue()
-        # The traversal's own event that `_ready` took, for events to read next.
-        self._held: _End | _Failed | None = None
+        # The events not yet read, in order, the traversal's own end and
+        # failures among them. Unbounded: _emit_event waits for room itself,
+        # the traversal's own events never.
+        self._events: deque[Any] = deque()
+        # Set once an event is added, for events waiting for one: never
+        # _state, which would wake the scheduler at every event.
+        self._emitted = asyncio.Event()
         # The tasks given to events whose error is not raised yet: their
         # failure ends the traversal. One is dropped once its error is raised,
         # by events or by an _aclose, so that none raises it again.
@@ -365,11 +367,12 @@ class TreeTraversal:
         self._start(tasks)
         try:
             while True:
-                if self._closed and self._held is None and self._events.empty():
+                if self._closed and not self._events:
                     break  # No event is emitted once closed: all are read.
-                event, self._held = self._held, None
-                if event is None:
-                    event = await self._events.get()
+                while not self._events:
+                    self._emitted.clear()
+                    await self._emitted.wait()
+                event = self._events.popleft()
                 async with self._state:
                     self._state.notify_all()  # Room for an event more.
                 if isinstance(event, _End):
@@ -410,15 +413,14 @@ class TreeTraversal:
         """The events already emitted, at most ``limit``, waiting for none.
 
         The traversal's own event, its end or a failure, stops them: it is
-        held for `events` to read next.
+        left for `events` to read next.
         """
         ready: list[Any] = []
-        while len(ready) < limit and not self._events.empty():
-            event = self._events.get_nowait()
-            if isinstance(event, (_End, _Failed)):
-                self._held = event
-                break
-            ready.append(event)
+        events = self._events
+        while (
+            len(ready) < limit and events and not isinstance(events[0], (_End, _Failed))
+        ):
+            ready.append(events.popleft())
         if ready:
             async with self._state:
                 self._state.notify_all()  # Room for events more.
@@ -478,9 +480,9 @@ class TreeTraversal:
             for task in self._running_tasks:
                 task.cancel()
             self._state.notify_all()
-        if self._events.empty():
+        if not self._events:
             # Wakes events, if it waits for an event: none would come.
-            self._events.put_nowait(_End())
+            self._add_event(_End())
 
     def _unread_failures(self) -> list[BaseException]:
         """The errors of the tasks given to events that `events` did not raise: each once.
@@ -568,7 +570,7 @@ class TreeTraversal:
                     task._set_task(running)
                     self._running_tasks.add(task)
                 self._state.notify_all()  # Room for a task more.
-        self._events.put_nowait(_End())
+        self._add_event(_End())
 
     def _pend(self, task: PathTask) -> None:
         self._pending_tasks.add(task)
@@ -607,7 +609,7 @@ class TreeTraversal:
         error = None if task.cancelled() else task.exception()
         if error is not None and task in self._initial and not self._closed:
             # Emitted while it still runs, so that the end never comes before it.
-            self._events.put_nowait(_Failed(task, error))
+            self._add_event(_Failed(task, error))
         async with self._state:
             self._running_tasks.discard(task)
             self._pending_tasks.discard(task)  # Its heap entry is skipped.
@@ -728,8 +730,13 @@ class TreeTraversal:
             raise RuntimeError("The traversal is closed: no event is emitted.")
         async with self._state:
             await self._state.wait_for(
-                lambda: self._closed or self._events.qsize() < self.max_events
+                lambda: self._closed or len(self._events) < self.max_events
             )
             if self._closed:
                 raise RuntimeError("The traversal is closed: no event is emitted.")
-            self._events.put_nowait(event)
+            self._add_event(event)
+
+    def _add_event(self, event: Any) -> None:
+        """Add an event for `events` to read, and wake it."""
+        self._events.append(event)
+        self._emitted.set()
