@@ -18,7 +18,7 @@ from dataclasses import dataclass, field, replace
 from glob import has_magic
 from typing import TYPE_CHECKING, Any, cast
 
-from .patterns import _Search, _search_roots
+from .patterns import _search_roots
 from .tree import _write
 
 if TYPE_CHECKING:
@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
     from .handler import Entry, StorageHandler, StoragePath
     from .operation import Operation
+    from .patterns import _Search
     from .transfer import _Transfer
 
 __all__: list[str] = []
@@ -39,16 +40,19 @@ class _IntoItself(ValueError):
 class _Placement:
     """Where the matches go: under ``base``, a list's by their names, else in place of ``prefix``.
 
-    ``missing`` is whether ``path2`` was found missing, so that all below it
-    is. ``dirs`` are the destination directories known to exist, with their
-    entries where found, and ``known`` the entry of a single path given.
+    ``prefix`` is the root of the tree a single path or pattern is in, as
+    `patterns._search_roots` found it: the path itself, or the pattern's
+    literal root. ``missing`` is whether ``path2`` was found missing, so that
+    all below it is. ``dirs`` are the destination directories known to exist,
+    with their entries where found, and ``known`` the entry of a single path
+    given, as the caller found it.
     """
 
     base: StoragePath
     prefix: str | None
     missing: bool = False
     dirs: dict[str, Entry | None] = field(default_factory=dict)
-    known: dict[str, Entry] = field(default_factory=dict)
+    known: Entry | None = None
 
     def target(
         self, dst: StorageHandler, src: StorageHandler, name: str
@@ -58,16 +62,13 @@ class _Placement:
             return dst.join(self.base, src.name(name))
         return dst.join(self.base, name[len(self.prefix) :].lstrip("/"))
 
-    def way(
-        self, dst: StorageHandler, src: StorageHandler, name: str
-    ) -> StoragePath | None:
-        """Where the matches in a directory on the way to them go: None where none maps there."""
-        prefix = self.prefix
-        if prefix is None:
-            return self.base  # A list's go into path2.
-        if not prefix or name == prefix or name.startswith(prefix + "/"):
-            return self.target(dst, src, name)
-        return None
+    def way(self, dst: StorageHandler, src: StorageHandler, name: str) -> StoragePath:
+        """Where the matches in a directory on the way to them go: a list's into path2.
+
+        A pattern's tree is traversed from ``prefix``: what is on the way is
+        below it.
+        """
+        return self.base if self.prefix is None else self.target(dst, src, name)
 
     def missing_at(self, target: str) -> bool:
         """Whether a destination is known missing: ``path2`` was found so, and it is below."""
@@ -108,7 +109,13 @@ async def _start(
     """Open both handlers, and read where the paths go, the rules, and the trees to traverse: None for a single path onto itself, left as it is."""
     await src.open()
     await dst.open()  # A plain filesystem a router copies to: unknown.
-    placement = await _place(src, dst, path1, path2, path1_entry, move, same_storage)
+    roots = _search_roots(src, path1, maxdepth=maxdepth)
+    # A single path or pattern is in one tree: its root is where its matches
+    # are placed from. A list's go under their names.
+    root = roots[0][0] if isinstance(path1, str) else None
+    placement = await _place(
+        src, dst, path1, path2, path1_entry, root, move, same_storage
+    )
     if placement is None:
         return None
     profile = dst.profile
@@ -131,7 +138,6 @@ async def _start(
         implicit=implicit and (same_storage or not move),
         whole=same_storage and bool(whole) and maxdepth is None,
     )
-    roots = _search_roots(src, path1, maxdepth=maxdepth)
     return placement, rules, roots
 
 
@@ -141,28 +147,26 @@ async def _place(
     path1: StoragePath | Sequence[StoragePath],
     path2: StoragePath,
     path1_entry: Entry | None,
+    root: str | None,
     move: bool,
     same_storage: bool,
 ) -> _Placement | None:
     """Where the paths given go, as fsspec's ``copy`` places them: None for a single path onto itself.
 
-    A list's go into ``path2`` under their names, and a pattern's matches under
-    its literal root. A single path goes into ``path2`` if it is a directory,
-    or ends with "/", unless the path does: else onto it. ValueError if it
-    goes into itself.
+    ``root`` is the tree's a single path or pattern is in, None for a list. A
+    list's go into ``path2`` under their names, and a pattern's matches under
+    its root, e.g. "data" for "data/*/x". A single path goes into ``path2``
+    if it is a directory, or ends with "/", unless the path does: else onto
+    it. ValueError if it goes into itself.
     """
     destination = dst.verified(path2)  # ValueError if refused.
-    if not isinstance(path1, str):
-        return _Placement(destination, None)
-    root = src.trim(path1)
-    if has_magic(path1):
-        # The pattern's literal root, e.g. "data" for "data/*/x".
-        return _Placement(destination, _Search(root, False, True, None).root)
+    if root is None or not isinstance(path1, str) or has_magic(path1):
+        return _Placement(destination, root)
     if same_storage and root == destination:
         return None
     placement = _Placement(destination, root)
     if path1_entry is not None:
-        placement.known[root] = {**path1_entry, "name": root}
+        placement.known = {**path1_entry, "name": root}
     into = path2.endswith("/") or await _found_directory(dst, placement)
     if into and not path1.endswith("/"):
         placement.base = dst.join(destination, src.name(root))

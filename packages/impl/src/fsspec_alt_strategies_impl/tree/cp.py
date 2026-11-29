@@ -266,7 +266,7 @@ def _tree_copies(
         tasks = [
             VisitDirectory(
                 engine,
-                placement.known.get(root) or {"name": root, "type": "directory"},
+                placement.known or {"name": root, "type": "directory"},
                 copy,
                 src,
                 patterns=group,
@@ -420,8 +420,9 @@ class _TreeCopy(PathAction):
         entry = {**entry, "name": name}
         if not match:
             # On the way to the matches: its matches go in its destination.
-            way = self.placement.way(self.dst, self.src, name)
-            return None if way is None else self.directory(name, way, way=True)
+            return self.directory(
+                name, self.placement.way(self.dst, self.src, name), way=True
+            )
         below = isinstance(parent_value, _Dir) and not parent_value.way
         try:
             if below:

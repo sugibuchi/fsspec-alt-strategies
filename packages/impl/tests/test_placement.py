@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fsspec_alt_strategies_impl.common.cp import _place, _Placement
+from fsspec_alt_strategies_impl.common.cp import _Placement, _start
 from fsspec_alt_strategies_impl_testing import SimulatedFileSystem, TreeView
 
 
@@ -20,11 +20,18 @@ def _storage() -> TreeView:
 
 async def _placed(path1: Any, path2: str) -> tuple[TreeView, _Placement]:
     storage = _storage()
-    placement = await _place(
-        storage, storage, path1, path2, None, move=False, same_storage=True
+    started = await _start(
+        storage,
+        storage,
+        path1,
+        path2,
+        None,
+        move=False,
+        same_storage=True,
+        maxdepth=None,
     )
-    assert placement is not None
-    return storage, placement
+    assert started is not None
+    return storage, started[0]
 
 
 async def test_a_patterns_matches_go_below_its_literal_root() -> None:
@@ -55,7 +62,14 @@ async def test_a_single_path_onto_a_missing_destination() -> None:
 
 async def test_a_single_path_onto_itself_is_left() -> None:
     storage = _storage()
-    placement = await _place(
-        storage, storage, "data", "data", None, move=False, same_storage=True
+    started = await _start(
+        storage,
+        storage,
+        "data",
+        "data",
+        None,
+        move=False,
+        same_storage=True,
+        maxdepth=None,
     )
-    assert placement is None
+    assert started is None
