@@ -218,9 +218,9 @@ code: read it before adding a strategy or a handler.
   to leave a directory unlisted, `visit_child` to prune each item then listed, and `reduce` reading the values below
   it as they end. A directory an action takes whole, e.g. by `rm_tree`, is a `descends` of False, never a task apart. A task holds a permit of
   `operation_limit` around each page of a listing, never across it.
-- A write goes through `common.tree._write`, under a permit checked against the operation's `cancelling()`. So none
-  starts once cancelled, and a close waits for those in flight. rm's, cp's and mv's actions are
-  `common.glob.PathOperation`s, which send each request so by `fs_operation`.
+- rm's, cp's and mv's actions are `common.glob.PathOperation`s. Each primitive goes by its `fs_operation`, under a
+  permit checked against the operation's `cancelling()`, then `write`. So none starts once cancelled, and a close
+  waits for those in flight. A batch running another operation, e.g. `rm_files`, goes by `write` alone.
 - A root's failure to list is raised by the traversal. Each strategy decides what it means, as its fsspec method does.
 - A recursive listing that breaks off fails its whole subtree. Nothing is listed again: a storage resumes its own
   listing, e.g. a page by its continuation token.

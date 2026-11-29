@@ -26,7 +26,7 @@ from ..common.paths import _check_maxdepth
 from ..common.patterns import _search_roots, _shared_start
 from ..common.rm import _check_found, _Deletion
 from ..common.strategy import _check_batch_size
-from ..common.tree import TreeTraversal, _write
+from ..common.tree import TreeTraversal
 from ..tree.walk import _MAX_RUNNING
 
 if TYPE_CHECKING:
@@ -230,7 +230,7 @@ class _FlatDeletion(_Deletion):
             return outcomes
 
         try:
-            outcomes = await _write(delete())
+            outcomes = await self.write(delete())
         except Exception as error:
             return [(entries[0], error)]
         deleted = {o for o in outcomes if not isinstance(o, Exception)}

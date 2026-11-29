@@ -44,7 +44,7 @@ from ..common.patterns import _shared_start
 from ..common.rm import _check_found
 from ..common.strategy import _check_batch_size
 from ..common.transfer import _moves_of, _transfer_of
-from ..common.tree import TreeTraversal, _write
+from ..common.tree import TreeTraversal
 from ..tree.walk import _MAX_RUNNING
 
 if TYPE_CHECKING:
@@ -581,7 +581,7 @@ class _FlatCopy(PathOperation):
             return sent
 
         try:
-            sent = await _write(send())
+            sent = await self.write(send())
         except Exception as error:
             return [(files[0][0], error)]
         out: list[Any] = []
@@ -633,7 +633,7 @@ class _FlatCopy(PathOperation):
                 return [outcome async for outcome in operation]
 
         try:
-            outcomes = await _write(delete())
+            outcomes = await self.write(delete())
         except Exception as error:
             return [(entries[0], error)]
         deleted = {o for o in outcomes if not isinstance(o, Exception)}

@@ -59,12 +59,15 @@ This module depends on `handler`, `operation`, `patterns` and `tree`.
 
 from __future__ import annotations
 
+import asyncio
 import math
 from collections.abc import Callable
 from contextlib import aclosing
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
-from .tree import PathTask, _write
+from .tree import PathTask
+
+_T = TypeVar("_T")
 
 if TYPE_CHECKING:
     from collections.abc import (
@@ -180,7 +183,8 @@ class PathOperation(PathAction):
 
     `fs_operation` sends each request as the strategies must: under a permit
     of the handler's ``operation_limit``, none started once the operation is
-    cancelling, and each run to its end, as a `tree._write`.
+    cancelling, and each run to its end by `write`. A batch running another
+    operation, whose requests take their own permits, goes by `write` alone.
     """
 
     def __init__(
@@ -209,7 +213,28 @@ class PathOperation(PathAction):
                 await coro
                 return True
 
-        return await _write(limited())
+        return await self.write(limited())
+
+    @staticmethod
+    async def write(request: Coroutine[Any, Any, _T]) -> _T:
+        """Run a request changing the storage, e.g. a deletion, to its end, even when cancelled.
+
+        A task closed cancels its requests, so that it stops at once. A
+        write's outcome would then be unknown: so the request runs as a task
+        of its own, and a caller cancelled waits for it, then raises its
+        CancelledError. Its outcome is lost to the caller, but the storage is
+        left as it says.
+        """
+        task = asyncio.ensure_future(request)
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            while not task.done():
+                try:
+                    await asyncio.wait([task])
+                except asyncio.CancelledError:
+                    continue  # Cancelled again: the write still runs to its end.
+            raise
 
 
 class _TraversalTask(PathTask):
