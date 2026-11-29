@@ -45,7 +45,7 @@ from ..common.strategy import _check_batch_size
 from ..common.transfer import _transfer_of
 from ..common.tree import TreeTraversal, _write
 from .glob import _search_roots, _shared_start
-from .rm import _check_found, _Key
+from .rm import _check_found
 from .walk import _MAX_RUNNING
 
 if TYPE_CHECKING:
@@ -57,6 +57,9 @@ if TYPE_CHECKING:
     from .handler import TreeFileOperationHandler
 
 __all__: list[str] = []
+
+_Key = tuple[str, ...]
+"""A path by its segments, as the handler's ``segments`` gives them: its parent's is one shorter."""
 
 
 def _tree_cp(
@@ -664,8 +667,6 @@ class _Schedule(PathAction):
         self.whole = whole
         # The one path given, missing, raises, as fsspec's copy raises.
         self.missing_raises = missing_raises
-        # The directories matched first: each may have a marker of its own.
-        self.root_matches: set[_Key] = set()
         # The names gone into each source directory: a second of one name, as
         # Google Drive lists, would go where the first went.
         self.names: dict[_Key, set[str]] = {}
@@ -728,8 +729,6 @@ class _Schedule(PathAction):
                 return _REFUSED  # Missing in a list: it matches nothing.
             if entry["type"] != "directory":
                 return name, target, "top"
-        if self.plan.maxdepth is None:
-            self.root_matches.add(self.key(name))
         if self.whole:
             goes = await self.goes_whole(target)
             if isinstance(goes, Exception):
@@ -849,7 +848,9 @@ class _Schedule(PathAction):
         request = (
             not self.plan.implicit_directories
             or bool(entry.get("marker"))
-            or (self.plan.maxdepth is None and self.key(name) in self.root_matches)
+            # A root may have a marker its entry, made from the path given,
+            # cannot tell. Below it, a listing tells each marker.
+            or (self.plan.maxdepth is None and name in self.roots)
         )
         return {
             "op": "rm_src_dir",

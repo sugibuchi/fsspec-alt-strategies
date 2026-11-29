@@ -270,10 +270,6 @@ def _check_found(op: Operation[Any, Any], found: bool, path: Any) -> None:
         raise FileNotFoundError(path)
 
 
-_Key = tuple[str, ...]
-"""A path by its segments, as the handler's ``segments`` gives them: its parent's is one shorter."""
-
-
 class _Deletion(PathAction):
     """What both deletions share: the operation's state, and the outcomes it yields.
 
@@ -474,16 +470,10 @@ class _FlatDeletion(_Deletion):
     ) -> None:
         super().__init__(emit_event, op, handler, roots)
         self.batch_size = batch_size
-        # Whether the directories matched first are emptied: each may then have
-        # a marker whatever its entry says. Not with maxdepth, as what is
-        # deeper stays.
+        # Whether the roots are emptied: each may then have a marker, which its
+        # entry, made from the path given, cannot tell. Not with maxdepth, as
+        # what is deeper stays. Below a root, a listing tells each marker.
         self.emptied = emptied
-        # The directories matched first: each may have a marker of its own.
-        self.root_matches: set[_Key] = set()
-
-    def key(self, name: str) -> _Key:
-        """A path's key, by the handler's segments: never verified, as a listing gave it."""
-        return self.handler.segments(name)
 
     async def outcomes(
         self, engine: TreeTraversal, tasks: Iterable[PathTask]
@@ -502,8 +492,6 @@ class _FlatDeletion(_Deletion):
                     yield outcome
 
     async def map(self, entry: Entry, match: bool, parent_value: Any) -> Any:
-        if match and not parent_value and self.emptied:
-            self.root_matches.add(self.key(entry["name"]))
         return match  # Deleted, with all below it: else only on the way.
 
     async def reduce(
@@ -523,8 +511,9 @@ class _FlatDeletion(_Deletion):
         # An object store's directory exists by its keys, or its marker: one
         # listed, unlike a root, which is the path given.
         name = entry["name"].rstrip("/")
-        self.found |= bool(entry.get("marker")) or name not in self.roots
-        if entry.get("marker") or self.key(entry["name"]) in self.root_matches:
+        root = name in self.roots
+        self.found |= bool(entry.get("marker")) or not root
+        if entry.get("marker") or (root and self.emptied):
             await self._emit_event(self.trimmed({**entry, "marker": True}))
         return True
 
