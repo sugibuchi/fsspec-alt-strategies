@@ -454,7 +454,7 @@ class _TreeDeletion(_Deletion):
         handler = self.handler
         entry = {**entry, "name": handler.trim(entry["name"])}
 
-        async def send() -> bool:
+        async def run() -> bool:
             async with handler.operation_limit:
                 if self.op.cancelling():
                     return False
@@ -467,7 +467,7 @@ class _TreeDeletion(_Deletion):
                 return True
 
         try:
-            sent = await _write(send())
+            sent = await _write(run())
         except FileNotFoundError:
             return ()
         except Exception as error:
