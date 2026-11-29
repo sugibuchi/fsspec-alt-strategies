@@ -515,7 +515,7 @@ How the traversal goes:
 - **Permits.** A task holds a permit of `operation_limit` around each page of its listing, never across it. A listing
   streaming into tasks would otherwise wait for room among them while they wait for permits.
 - **Order.** The task taken next is the pending one with the first path, so the traversal goes quasi depth first.
-- **Writes.** Each goes through `common.glob.PathOperation`'s `write`, a primitive by its `fs_operation`. A close
+- **Writes.** Each goes through `common.glob.PathOperation`'s `run_to_end`, a primitive by its `fs_operation`. A close
   waits for those in flight, and none starts once the operation is cancelled.
 - **Batches.** Only the flat strategies send them. A batch holds the keys of any directory, those emitted while the last
   was sent.

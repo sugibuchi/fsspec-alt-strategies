@@ -183,8 +183,8 @@ class PathOperation(PathAction):
 
     `fs_operation` sends each request as the strategies must: under a permit
     of the handler's ``operation_limit``, none started once the operation is
-    cancelling, and each run to its end by `write`. A batch running another
-    operation, whose requests take their own permits, goes by `write` alone.
+    cancelling, and each run to its end by `run_to_end`. A batch running another
+    operation, whose requests take their own permits, goes by `run_to_end` alone.
     """
 
     def __init__(
@@ -213,10 +213,10 @@ class PathOperation(PathAction):
                 await coro
                 return True
 
-        return await self.write(limited())
+        return await self.run_to_end(limited())
 
     @staticmethod
-    async def write(request: Coroutine[Any, Any, _T]) -> _T:
+    async def run_to_end(request: Coroutine[Any, Any, _T]) -> _T:
         """Run a request changing the storage, e.g. a deletion, to its end, even when cancelled.
 
         A task closed cancels its requests, so that it stops at once. A

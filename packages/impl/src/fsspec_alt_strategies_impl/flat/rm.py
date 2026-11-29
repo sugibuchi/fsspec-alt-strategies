@@ -230,7 +230,7 @@ class _FlatDeletion(_Deletion):
             return outcomes
 
         try:
-            outcomes = await self.write(delete())
+            outcomes = await self.run_to_end(delete())
         except Exception as error:
             return [(entries[0], error)]
         deleted = {o for o in outcomes if not isinstance(o, Exception)}

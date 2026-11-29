@@ -581,7 +581,7 @@ class _FlatCopy(PathOperation):
             return sent
 
         try:
-            sent = await self.write(send())
+            sent = await self.run_to_end(send())
         except Exception as error:
             return [(files[0][0], error)]
         out: list[Any] = []
@@ -633,7 +633,7 @@ class _FlatCopy(PathOperation):
                 return [outcome async for outcome in operation]
 
         try:
-            outcomes = await self.write(delete())
+            outcomes = await self.run_to_end(delete())
         except Exception as error:
             return [(entries[0], error)]
         deleted = {o for o in outcomes if not isinstance(o, Exception)}
