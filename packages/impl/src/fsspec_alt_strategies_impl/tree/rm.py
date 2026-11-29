@@ -20,7 +20,6 @@ This module depends on `glob` and `walk`, and `glob`, `operation`, `paths`,
 
 from __future__ import annotations
 
-import asyncio
 from contextlib import aclosing
 from dataclasses import replace
 from glob import has_magic
@@ -171,7 +170,7 @@ def _flat_rm(
     listed by one ``ils_recursive`` per root, which the handler must
     implement, whatever the profile's ``recursive_ls``. The traversal only lists, and emits each key found. The operation deletes
     them as they come, by the handler's ``rm_files``, in batches of its
-    ``rm_batch_size``, as it is once open, several batches at once.
+    ``rm_batch_size``, as it is once open, one batch at a time.
 
     A directory's marker, an entry with ``"marker"``, goes in the batches
     with the keys, in no order either. So does each root, which may have one
@@ -186,10 +185,10 @@ def _flat_rm(
     reports each. On a storage whose directories are real it leaves them:
     `_tree_rm` is correct there.
 
-    The operation reads the traversal's keys in rounds: the keys emitted
-    while the last round was deleted, up to the larger of 16 and
-    ``rm_batch_size``. A key its batch refused yields its error. A batch
-    failing whole yields one error.
+    A batch is the keys emitted while the last was deleted, up to
+    ``rm_batch_size``: the traversal holds the larger of 16 and it unread.
+    A key its batch refused yields its error. A batch failing whole yields
+    one error.
 
     Patterns, lists, ``maxdepth``, cancelling, closing, the errors raised and
     those yielded are as `_tree_rm`'s, but a directory at ``maxdepth``'s
@@ -488,9 +487,8 @@ class _FlatDeletion(_Deletion):
     A file's `reduce` emits its entry. So does a directory's where it has a
     marker, or is a root emptied, with ``"marker"``, as it has an object to
     delete. The events are only these: each root is one `TraverseSubtree`,
-    whose listing's error is raised, never emitted. `outcomes` deletes a
-    round of them by ``rm_files``, in batches of ``rm_batch_size``, in no
-    order. Each path deleted is an outcome ``("deleted", path,
+    whose listing's error is raised, never emitted. `outcomes` deletes them
+    by ``rm_files``, a batch of ``rm_batch_size`` at a time, in no order. Each path deleted is an outcome ``("deleted", path,
     is_directory)``, and each error ``(entry, error)``.
     """
 
@@ -521,27 +519,18 @@ class _FlatDeletion(_Deletion):
     async def outcomes(
         self, engine: TreeTraversal, tasks: list[PathTask]
     ) -> AsyncGenerator[Any]:
-        """The outcomes of the keys and markers the traversal emits, deleted a round at a time.
+        """The outcomes of the keys and markers the traversal emits, deleted a batch at a time.
 
-        A round is what the traversal emitted while the last was deleted, at
-        most ``max_events``: so the traversal runs ahead by one round, no more.
-        Its batches of ``rm_batch_size`` go at once.
+        A batch is what the traversal emitted while the last was deleted, at
+        most ``rm_batch_size``: one ``rm_files`` each.
         """
-        size = self.batch_size
-        rounds = engine.event_batches(tasks, engine.max_events)
-        async with aclosing(rounds):
-            async for keys in rounds:
+        batches = engine.event_batches(tasks, self.batch_size)
+        async with aclosing(batches):
+            async for keys in batches:
                 if self.op.cancelling():
                     continue  # Nothing new sent: the traversal ends.
-                batches = await asyncio.gather(
-                    *(
-                        self.delete_batch(keys[i : i + size])
-                        for i in range(0, len(keys), size)
-                    )
-                )
-                for batch in batches:
-                    for outcome in batch:
-                        yield outcome
+                for outcome in await self.delete_batch(keys):
+                    yield outcome
 
     async def map(self, entry: Entry, match: bool, parent_value: Any) -> Any:
         if match and not parent_value and self.emptied:
