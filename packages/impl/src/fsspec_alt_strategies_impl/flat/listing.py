@@ -7,7 +7,7 @@ listing keys, such as an object store: it makes up the directories that the
 keys imply, and turns markers into their directories' entries. A key listing
 in name order then gives a tree in preorder, as ``ils_recursive`` must.
 
-This module depends on `handler`.
+This module depends on `handler` of `common`.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, AsyncIterable
 
-    from .handler import Entry
+    from ..common.handler import Entry
 
 __all__ = ["implied_directories"]
 

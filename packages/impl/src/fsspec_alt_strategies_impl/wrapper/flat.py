@@ -19,7 +19,7 @@ stores answer in one paginated listing, its directories made up by
 A subclass overriding ``ils_recursive`` with the storage's own listing by
 prefix, e.g. from its SDK, streams it page by page, and lists only the prefix.
 
-This module depends on `_base`, `listing` and `rm_files` of `common`, and
+This module depends on `_base`, `rm_files` of `common`, `listing` of `flat`, and
 `handler` of `tree`.
 """
 
@@ -31,9 +31,9 @@ from typing import TYPE_CHECKING, Any
 
 from fsspec_alt_strategies.profile import StorageProfile
 
-from ..common.listing import implied_directories
 from ..common.rm_files import rm_by_request
 from ..flat.cp import _flat_cp, _flat_mv
+from ..flat.listing import implied_directories
 from ..flat.rm import _flat_rm
 from ..tree.handler import TreeFileOperationHandler
 from ._base import _FsspecHandler

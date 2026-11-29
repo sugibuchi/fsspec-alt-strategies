@@ -17,7 +17,7 @@ It imports nothing of s3fs: it calls the wrapped filesystem's own methods.
 Those are private, as of s3fs 2026.x: where one is missing, it lists or copies
 as the generic handler does.
 
-This module depends on `flat`, and `listing` of `common`.
+This module depends on `flat`, and the package's `flat.listing`.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from fsspec_alt_strategies.profile import StorageProfile
 
-from ..common.listing import implied_directories
+from ..flat.listing import implied_directories
 from .flat import FsspecFlatHandler
 
 if TYPE_CHECKING:

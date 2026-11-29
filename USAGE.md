@@ -157,7 +157,7 @@ class MyHandler(TreeFileOperationHandler):
 - It lists every directory, those kept only as prefixes of keys too. A marker key ending with "/" comes as its
   directory's entry, with `"marker": True`, never as an item.
 - A file lists itself, and a missing directory raises FileNotFoundError.
-- A storage listing keys in name order meets that contract by `common.listing.implied_directories`, which makes up
+- A storage listing keys in name order meets that contract by `flat.listing.implied_directories`, which makes up
   the directories the keys imply.
 - With `prefix=True`, the entry's name is a string all listed start with, e.g. "data/2024-", and nothing missing
   raises. A handler taking it declares `recursive_ls_with_prefix=True`: a glob then lists a tree by one listing,
@@ -179,7 +179,7 @@ has copied them:
 
 ```python
 from fsspec_alt_strategies import StorageProfile
-from fsspec_alt_strategies_impl.common.listing import implied_directories
+from fsspec_alt_strategies_impl.flat.listing import implied_directories
 from fsspec_alt_strategies_impl.common.rm_files import rm_by_request
 from fsspec_alt_strategies_impl.tree.handler import TreeFileOperationHandler
 

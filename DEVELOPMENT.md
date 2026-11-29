@@ -14,7 +14,7 @@ ruff, mypy, pytest and coverage settings in `pyproject.toml`, CI, and the docs.
 | `.../wrapper.py`                                        | `known_implementations`: how known ones are wrapped      |
 | `packages/impl/src/fsspec_alt_strategies_impl/`         | The strategies, copied into projects                     |
 | `.../tree/`                                             | The handler class and its strategies                     |
-| `.../flat/`                                             | The strategies only for object stores, e.g. `_flat_rm`   |
+| `.../flat/`                                             | What only object stores use, e.g. `_flat_rm`, `listing`  |
 | `.../common/`                                           | What they share, e.g. `BaseFileSystem`, the listings     |
 | `.../files/`                                            | File objects, their async adapters, and transactions     |
 | `.../wrapper/`, `.../monitor.py`                        | Handlers wrapping fsspec filesystems, `monitored()`      |
@@ -462,7 +462,7 @@ NotImplementedError by default. Whatever the storage keeps, it lists a tree:
 A file lists itself, and a missing directory raises FileNotFoundError. With `prefix=True`, the entry's name is a
 string all listed start with, e.g. "data/2024-", and nothing missing raises.
 
-`common/listing.py`'s `implied_directories(keys, top)` turns a key listing in name order into that tree. It
+`flat/listing.py`'s `implied_directories(keys, top)` turns a key listing in name order into that tree. It
 makes up each directory before its first key, and turns markers into their directories' entries.
 
 The profile declares what `ils_recursive` does, as the strategies cannot tell it:

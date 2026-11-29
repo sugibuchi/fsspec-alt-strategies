@@ -22,7 +22,7 @@ nothing of adlfs or of the Azure SDK: it calls the wrapped filesystem's own
 objects. ``service_client`` and ``_details`` are private, as of adlfs 2026.x:
 where one is missing, the strategies list as with the generic handler.
 
-This module depends on `tree`, and `listing` of `common`.
+This module depends on `tree`, and `listing` of `flat`.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any
 
 from fsspec_alt_strategies.profile import StorageProfile
 
-from ..common.listing import implied_directories
+from ..flat.listing import implied_directories
 from .tree import FsspecTreeHandler
 
 if TYPE_CHECKING:

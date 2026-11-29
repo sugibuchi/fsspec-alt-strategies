@@ -41,7 +41,6 @@ from typing import TYPE_CHECKING, Any
 from fsspec.asyn import AsyncFileSystem, _run_coros_in_chunks, sync
 
 from fsspec_alt_strategies.profile import UNKNOWN, StorageProfile
-from fsspec_alt_strategies_impl.common.listing import implied_directories
 from fsspec_alt_strategies_impl.common.rm_files import rm_by_request
 from fsspec_alt_strategies_impl.files.adaptive import (
     AdaptiveReadableFile,
@@ -53,6 +52,7 @@ from fsspec_alt_strategies_impl.files.fsspec_transaction import (
     TransactionFile,
 )
 from fsspec_alt_strategies_impl.flat.cp import _flat_cp, _flat_mv
+from fsspec_alt_strategies_impl.flat.listing import implied_directories
 from fsspec_alt_strategies_impl.flat.rm import _flat_rm
 from fsspec_alt_strategies_impl.tree.handler import TreeFileOperationHandler
 

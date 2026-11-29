@@ -162,7 +162,8 @@ code: read it before adding a strategy or a handler.
 
 ### Layout
 
-- The strategies are in `tree/`, and those only for object stores in `flat/`, e.g. `flat/rm.py`. What they share with
+- The strategies are in `tree/`, and those only for object stores in `flat/`, e.g. `flat/rm.py`. So is what only an
+  object store's handler uses, e.g. `flat/listing.py`'s `implied_directories`. What they share with
   the handlers, the filesystems and the router goes in
   `common/`, a module per concern, e.g. `common/rm.py` for both rm strategies. What builds on them, `wrapper/`
   and `monitor.py`, sits at the package's root.
@@ -194,7 +195,7 @@ code: read it before adding a strategy or a handler.
   - every directory, those kept only as the prefixes of keys too;
   - a directory's marker, a key ending with "/", as the directory's entry with `"marker": True`, never as an item.
 
-  A storage listing keys in name order meets it by `common.listing.implied_directories`. A file lists itself, and a
+  A storage listing keys in name order meets it by `flat.listing.implied_directories`. A file lists itself, and a
   missing directory raises FileNotFoundError.
 - With `prefix=True`, the entry's name is a string all listed start with, e.g. "data/2024-". Nothing missing raises.
 - The profile declares what `ils_recursive` does: the strategies can never tell it.

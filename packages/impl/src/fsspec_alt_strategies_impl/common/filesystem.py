@@ -13,7 +13,7 @@ the handler too: its ``_cat_file``, ``_pipe_file``, ``_get_file`` and
 
 The functions below it shape the answers and errors of fsspec's methods.
 
-This module depends on `handler`, `listing` and `operation`.
+This module depends on `handler` and `operation`.
 """
 
 from __future__ import annotations

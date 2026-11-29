@@ -14,7 +14,7 @@ from fsspec.spec import AbstractFileSystem
 
 from fsspec_alt_strategies.monitor import Monitor, monitoring
 from fsspec_alt_strategies.profile import UNKNOWN, StorageProfile
-from fsspec_alt_strategies_impl.common.listing import implied_directories
+from fsspec_alt_strategies_impl.flat.listing import implied_directories
 from fsspec_alt_strategies_impl.router import RoutingFileSystem, RoutingHandler
 from fsspec_alt_strategies_impl.wrapper.flat import FsspecFlatHandler
 from fsspec_alt_strategies_impl.wrapper.tree import FsspecTreeHandler

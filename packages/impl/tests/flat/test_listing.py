@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from fsspec_alt_strategies_impl.common.listing import implied_directories
+from fsspec_alt_strategies_impl.flat.listing import implied_directories
 from fsspec_alt_strategies_impl_testing import (
     SimulatedFileSystem,
     TreeView,

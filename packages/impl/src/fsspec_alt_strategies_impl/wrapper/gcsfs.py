@@ -25,7 +25,7 @@ It imports nothing of gcsfs: it calls the wrapped filesystem's own methods.
 Those are private, as of gcsfs 2026.x: where ``_find`` takes no ``prefix``, or
 ``_rm_files`` is missing, it lists or deletes as the generic handler does.
 
-This module depends on `flat`, and `listing` of `common`.
+This module depends on `flat`, and the package's `flat.listing`.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING, Any
 
 from fsspec_alt_strategies.profile import StorageProfile
 
-from ..common.listing import implied_directories
+from ..flat.listing import implied_directories
 from .flat import FsspecFlatHandler
 
 if TYPE_CHECKING:
