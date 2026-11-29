@@ -202,7 +202,9 @@ code: read it before adding a strategy or a handler.
 - A handler whose storage refuses its own listing, or where it costs more, declares no `recursive_ls`: the strategies
   then list each directory on their own. The filesystem's `_ils` lists one directory, by `ils`.
 - On a storage with `implicit_directories`, a directory has no object of its own but its marker. `rm` and `mv` delete
-  a directory by `rmdir` only where its entry says `"marker"`, and a root emptied, which may have one.
+  a directory only where its entry says `"marker"`, and a root emptied, which may have one. `_flat_rm` sends its
+  marker to `rm_files` with the keys, as an entry with `"marker": True`: a handler's request deletes the object the
+  storage keeps for it, and the default `_rm_each_file` calls `rmdir`.
 
 ### The traversal
 
@@ -224,8 +226,8 @@ code: read it before adding a strategy or a handler.
     `reduce`, after all below it. It lists by `VisitDirectory` alone, a directory per `ils`: the traversal gives the
     order and the parallelism;
   - `_flat_rm`, for an object store, only lists in its map-reduce, by `TraverseSubtree` alone, one
-    `ils_recursive` per root, and emits the keys. Its operation deletes them in
-    batches of `rm_batch_size`, in no order, and then the markers.
+    `ils_recursive` per root, and emits the keys and markers. Its operation deletes them in batches of
+    `rm_batch_size`, in no order: a marker deleted while a key below it stayed leaves its directory implied.
 
   `FsspecFlatHandler` and `FlatView` choose `_flat_rm`. Never make `_tree_rm` batch, nor `_flat_rm` keep an order.
 - `cp` and `mv` each have a `PathAction` of their own, which only plans. Their operation consumes its events in

@@ -9,7 +9,10 @@ Azure's Blob Batch, overrides ``rm_files`` with `rm_by_request`, given that
 request. The recursive deletions and moves send their files to ``rm_files`` in
 batches of the handler's ``rm_batch_size``.
 
-A missing file is deleted, as the storage is as asked: no error.
+The entries are files, or directories' markers, entries with
+``"marker"``, as a listing gave them: an object store's marker is an object,
+deleted with the keys. A missing one is deleted, as the storage is as asked:
+no error.
 
 This module depends on `handler` and `operation`.
 """
@@ -37,7 +40,7 @@ _T = TypeVar("_T")
 def _rm_each_file(
     handler: StorageHandler, entries: list[Entry]
 ) -> Operation[str, RmState]:
-    """Delete files, each by the handler's ``rm_file``, as many at once as its ``operation_limit`` allows.
+    """Delete files, each by the handler's ``rm_file``, and markers by its ``rmdir``, as many at once as its ``operation_limit`` allows.
 
     It yields each file's path once deleted, a missing one too, and the error
     of each file that failed, noting its path. Each deletion holds a permit
@@ -49,7 +52,7 @@ def _rm_each_file(
     Once cancelled, it starts no new deletion, and yields those in flight.
     Closed, it waits for those in flight without yielding them.
 
-    Requests: one ``rm_file`` per file.
+    Requests: one ``rm_file`` per file, and one ``rmdir`` per marker.
 
     The operation yields each path deleted, or an error, and its state is an
     `RmState`.
@@ -58,7 +61,10 @@ def _rm_each_file(
     async def delete(entry: Entry) -> None:
         # A file missing is deleted: the storage is as asked.
         with contextlib.suppress(FileNotFoundError):
-            await handler.rm_file(entry)
+            if entry.get("marker"):
+                await handler.rmdir(entry)
+            else:
+                await handler.rm_file(entry)
 
     async def run(op: Operation[str, RmState]) -> AsyncGenerator[str | Exception]:
         op.state = RmState(files_found=len(entries))
@@ -127,7 +133,8 @@ def rm_by_request(
     """Delete files by one request deleting them all, e.g. S3's DeleteObjects, for a handler's ``rm_files``.
 
     ``request(entries)`` deletes the files, at most the handler's
-    ``rm_batch_size``, and returns those it could not delete, by path, each
+    ``rm_batch_size``, and the markers among them, each the object the storage
+    keeps for its directory, e.g. S3's key ending with "/". It returns those it could not delete, by path, each
     with its error, a missing file being deleted. It raises only if it failed
     whole: the operation then raises it, as nothing was deleted. It holds a
     permit of the handler's ``operation_limit`` while it runs.

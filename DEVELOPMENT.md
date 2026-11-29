@@ -527,8 +527,10 @@ listing where the profile declares `recursive_ls`.
 
 An object store is a handler like any other, its profile declaring what it does:
 
-- With `implicit_directories`, a directory has no object of its own but its marker. `rm` and `mv` call `rmdir` only
-  for a directory whose entry says `"marker": True`, and for a root emptied without `maxdepth`, which may have one.
+- With `implicit_directories`, a directory has no object of its own but its marker. `rm` and `mv` delete a directory
+  only where its entry says `"marker": True`, and a root emptied without `maxdepth`, which may have one.
+- `_flat_rm` deletes the markers with the keys, by `rm_files`, in no order. A storage's batch request deletes a
+  marker as any object, e.g. S3's key ending with "/". The default `_rm_each_file` deletes one by `rmdir`.
 - A move within a storage whose profile declares `renames_files=False` copies its files in batches, by `cp_files` in
   batches of `cp_batch_size`. It then deletes the sources by `rm_files`, in batches of `rm_batch_size`.
 - Elsewhere, a move sends each file by `mv_file`, or by `mv_files` in batches.

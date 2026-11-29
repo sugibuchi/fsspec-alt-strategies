@@ -253,7 +253,10 @@ class Strategy(ABC):
         ----------
         entries : list of dict
             The entries of the files, as a listing gave them: at most
-            ``rm_batch_size``. A missing file is deleted, as no error.
+            ``rm_batch_size``. A directory's marker, an entry with
+            ``"marker"``, is among them where `_flat_rm` sends it: the
+            object the storage keeps for the directory. By default it is
+            deleted by ``rmdir``. A missing one is deleted, as no error.
 
         Returns
         -------

@@ -1173,5 +1173,12 @@ class FlatView(_Files, TreeFileOperationHandler):
 
     def rm_files(self, entries: list[dict[str, Any]]) -> Operation[str, RmState]:
         # The filesystem's batch deletion, unless given, by one request per batch.
+        # A marker is the key of its directory's name and "/", as on S3.
         request = self._rm_files
-        return rm_by_request(self, entries, lambda es: request([e["name"] for e in es]))
+        return rm_by_request(
+            self,
+            entries,
+            lambda es: request(
+                [f"{e['name']}/" if e.get("marker") else e["name"] for e in es]
+            ),
+        )

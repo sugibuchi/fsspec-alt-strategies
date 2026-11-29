@@ -173,11 +173,12 @@ def _flat_rm(
     them as they come, by the handler's ``rm_files``, in batches of its
     ``rm_batch_size``, as it is once open, several batches at once.
 
-    A directory's marker, an entry with ``"marker"``, is deleted by
-    ``rm_dir`` once its batch's keys are, unless a key below it stayed. So
-    is each root, which may have one whatever its listing says: none with
-    ``maxdepth``, as what is deeper stays. Other directories send nothing,
-    and are not yielded.
+    A directory's marker, an entry with ``"marker"``, goes in the batches
+    with the keys, in no order either. So does each root, which may have one
+    whatever its listing says: none with ``maxdepth``, as what is deeper
+    stays. A marker deleted while a key below it stayed leaves its directory
+    there, as the key implies it: it is still yielded as deleted. Other
+    directories send nothing, and are not yielded.
 
     It wins over fsspec's ``_rm`` on object stores deleting many keys by one
     request, such as S3's DeleteObjects: the deletions start after the first
@@ -195,11 +196,11 @@ def _flat_rm(
     limit, which sends nothing unless it is a marker.
 
     Requests: as `_tree_walk` lists, per root, then one ``rm_files`` per batch
-    of ``rm_batch_size`` keys, by default one ``rm_file`` each, and one
-    ``rm_dir`` per marker and root. A list lists a tree per root, as
+    of ``rm_batch_size`` keys and markers, by default one ``rm_file`` per key
+    and one ``rmdir`` per marker. A list lists a tree per root, as
     `_tree_glob` does, narrowed to what its matches start with where the
-    profile declares ``recursive_ls_with_prefix``. ``rm_dir`` holds a permit of the handler's
-    ``operation_limit`` while it runs: ``rm_files`` takes its own.
+    profile declares ``recursive_ls_with_prefix``. ``rm_files`` takes its
+    own permits of the handler's ``operation_limit``.
 
     The arguments are as `_tree_rm` takes them. The operation yields each
     path deleted, or an error, and its state is an `RmState`. The call raises
@@ -484,14 +485,13 @@ class _TreeDeletion(_Deletion):
 class _FlatDeletion(_Deletion):
     """`_flat_rm`'s map-reduce, which only plans, and `consume`, which deletes.
 
-    A file's `reduce` emits ``("file", entry)``. A directory's emits
-    ``("dir", entry)`` where it has a marker, or is a root emptied, once all
-    below it is emitted, as it has an object to delete. One with anything
-    below that failed to list emits nothing, and its value is False, as is
-    each above it. `consume` deletes a round of them: the files by
-    ``rm_files``, in batches of ``rm_batch_size``, then the directories,
-    unless a file below one stayed. Each path deleted is an outcome
-    ``("deleted", path, is_directory)``, and each error ``(entry, error)``.
+    A file's `reduce` emits ``("key", entry)``. So does a directory's where
+    it has a marker, or is a root emptied, with ``"marker"``, as it has an
+    object to delete. One with anything below that failed to list emits
+    nothing, and its value is False, as is each above it. `consume` deletes
+    a round of them by ``rm_files``, in batches of ``rm_batch_size``, in no
+    order. Each path deleted is an outcome ``("deleted", path,
+    is_directory)``, and each error ``(entry, error)``.
     """
 
     def __init__(
@@ -513,8 +513,6 @@ class _FlatDeletion(_Deletion):
         self.roots: set[_Key] = set()
         # The trees' roots, made from the paths given, not listed.
         self.tops: set[str] = set()
-        # The directories holding a file that stayed, each above it too.
-        self.kept: set[_Key] = set()
 
     def key(self, name: str) -> _Key:
         """A path's key, by the handler's segments: never verified, as a listing gave it."""
@@ -549,7 +547,7 @@ class _FlatDeletion(_Deletion):
         if entry["type"] != "directory":
             self.count_found(1)
             self.found = True
-            await self._emit_event(("file", entry))
+            await self._emit_event(("key", entry))
             return True
         planned = True
         async for below in values:
@@ -561,73 +559,54 @@ class _FlatDeletion(_Deletion):
         name = entry["name"].rstrip("/")
         self.found |= bool(entry.get("marker")) or name not in self.tops
         if entry.get("marker") or self.key(entry["name"]) in self.roots:
-            await self._emit_event(("dir", entry))
+            await self._emit_event(("key", {**entry, "marker": True}))
         return True
 
     async def consume(self, events: list[Any]) -> list[Any]:
         """Delete what a round of events plans: their outcomes, after the events passed on, e.g. a listing's error."""
         out: list[Any] = []
-        files: list[Entry] = []
-        directories: list[Entry] = []
+        keys: list[Entry] = []
         for event in events:
-            if event[0] == "file":
-                files.append({**event[1], "name": self.handler.trim(event[1]["name"])})
-            elif event[0] == "dir":
-                directories.append(event[1])
+            if event[0] == "key":
+                keys.append({**event[1], "name": self.handler.trim(event[1]["name"])})
             else:
                 out.append(event)
-        if files and not self.op.cancelling():
+        if keys and not self.op.cancelling():
             size = self.batch_size
             batches = await asyncio.gather(
                 *(
-                    self.delete_batch(files[i : i + size])
-                    for i in range(0, len(files), size)
+                    self.delete_batch(keys[i : i + size])
+                    for i in range(0, len(keys), size)
                 )
             )
             out.extend(outcome for batch in batches for outcome in batch)
-        # Each directory's files were emitted before it, in this round or one before.
-        rmdir = self.handler.rmdir
-        outcomes = await asyncio.gather(
-            *(
-                self.delete(rmdir, d, directory=True)
-                for d in directories
-                if self.key(d["name"]) not in self.kept
-            )
-        )
-        out.extend(outcome for outcome in outcomes if outcome)
         return out
 
     async def delete_batch(self, entries: list[Entry]) -> list[Any]:
         """A batch's outcomes, by the handler's ``rm_files``: an error raised fails it whole.
 
         Its entries are as the listing gave them, never their names alone:
-        two files listed under one name, e.g. on Google Drive, are two. The
-        directories above a file that stayed are kept.
+        two files listed under one name, e.g. on Google Drive, are two. A
+        marker's is a directory's: it is yielded and counted as one.
         """
+        markers = {e["name"] for e in entries if e.get("marker")}
 
         async def delete() -> list[Any]:
             async with self.handler.rm_files(entries) as operation:
                 outcomes = [outcome async for outcome in operation]
             # Counted as done, whether yielded or not, e.g. once closed.
-            self.counted(files=sum(not isinstance(o, Exception) for o in outcomes))
+            deleted = [o for o in outcomes if not isinstance(o, Exception)]
+            directories = sum(o in markers for o in deleted)
+            self.counted(files=len(deleted) - directories, directories=directories)
             return outcomes
 
         try:
             outcomes = await _write(delete())
         except Exception as error:
-            self.keep(entries)
             return [(entries[0], error)]
         deleted = {o for o in outcomes if not isinstance(o, Exception)}
-        undone = [e for e in entries if e["name"] not in deleted]
-        self.keep(undone)
-        undone = undone or entries
+        undone = [e for e in entries if e["name"] not in deleted] or entries
         return [
-            (undone[0], o) if isinstance(o, Exception) else ("deleted", o, False)
+            (undone[0], o) if isinstance(o, Exception) else ("deleted", o, o in markers)
             for o in outcomes
         ]
-
-    def keep(self, entries: list[Entry]) -> None:
-        """Keep the directories above files that stayed: their markers are not deleted."""
-        for entry in entries:
-            key = self.key(entry["name"])
-            self.kept.update(key[:i] for i in range(1, len(key)))

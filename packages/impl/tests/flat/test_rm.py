@@ -153,7 +153,8 @@ async def test_a_failed_batch_is_yielded_and_the_others_go(
     # As the storage raised it, with no note.
     assert [type(e) for e in errors] == [PermissionError]
     assert not getattr(errors[0], "__notes__", [])
-    assert len(deleted) == 3
+    # The root's marker too: data stays, as the key left implies it.
+    assert len(deleted) == 4 and "data" in deleted
     assert "data/2023/01/part-0.parquet" in flat_fs._file_data
 
 
@@ -171,12 +172,13 @@ async def test_a_key_its_batch_refused_is_yielded_and_the_others_counted(
     op = _rm(flat_fs, "data", rm_files=rm_files, batch_size=2)
     deleted, errors = await _collect_with_errors(op)
     assert [type(e) for e in errors] == [PermissionError]
-    assert len(deleted) == 4 and refused not in deleted
+    # The root's marker too: data stays, as the key left implies it.
+    assert len(deleted) == 5 and refused not in deleted
     assert refused in flat_fs._file_data
     assert (op.state.files_deleted, op.state.errors) == (4, 1)
 
 
-async def test_markers_are_deleted_by_rmdir() -> None:
+async def test_markers_are_deleted_with_the_keys() -> None:
     keys = {"data/": 0, "data/empty/": 0, "data/a.txt": 1, "data/b/c.txt": 1}
     deleted_keys: list[str] = []
     directories: list[str] = []
@@ -207,9 +209,14 @@ async def test_markers_are_deleted_by_rmdir() -> None:
     )
     _, errors = await _collect_with_errors(_flat_rm(view, "data"))
     assert errors == []
-    assert sorted(deleted_keys) == ["data/a.txt", "data/b/c.txt"]
     # A directory with a marker, and the root, which may have one: not data/b.
-    assert sorted(directories) == ["data", "data/empty"]
+    assert sorted(deleted_keys) == [
+        "data/",
+        "data/a.txt",
+        "data/b/c.txt",
+        "data/empty/",
+    ]
+    assert directories == []
 
 
 async def test_cancel_sends_no_new_batch() -> None:

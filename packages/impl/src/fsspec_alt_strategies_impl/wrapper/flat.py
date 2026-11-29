@@ -184,15 +184,18 @@ class FsspecFlatHandler(_FsspecHandler, TreeFileOperationHandler):
 
     async def rmdir(self, entry: Entry) -> None:
         """Delete a directory's marker, the key of its name and "/", by the wrapped one's ``rm``: none is no error."""
-        await self._rm_batch([{**entry, "name": f"{entry['name']}/"}])
+        await self._rm_batch([{**entry, "marker": True}])
 
     def rm_files(self, entries: list[Entry]) -> Operation[str, RmState]:
         # A batch by one call of the wrapped one's rm: see _rm_batch.
         return rm_by_request(self, entries, self._rm_batch)
 
     async def _rm_batch(self, entries: list[Entry]) -> Mapping[str, Exception] | None:
-        """Delete a batch by the wrapped one's ``rm`` of all its paths, which s3fs, e.g., sends as one request."""
-        paths = [e["name"] for e in entries]
+        """Delete a batch by the wrapped one's ``rm`` of all its paths, which s3fs, e.g., sends as one request.
+
+        A marker is the key of its directory's name and "/".
+        """
+        paths = [f"{e['name']}/" if e.get("marker") else e["name"] for e in entries]
         try:
             await self.call("rm", paths)
         except FileNotFoundError:
