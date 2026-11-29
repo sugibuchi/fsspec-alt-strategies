@@ -381,16 +381,15 @@ single path into or onto `path2`, a pattern's matches under its literal root, an
 paths of one name go to one place, the later replacing the earlier, as with fsspec's.
 
 Each directory's map value is its destination directory, a `_Dir`, held by the map values of what goes in it, never
-in a table of the whole copy. A path below a match goes under it, by the destination's `join`. A directory on the way
-to the matches is a `_Way`, its matches placed by the `_Placement`. The two copies share the placing, in `_Copy`, and
-act apart:
+in a table of the whole copy. A path below a match goes under it, by the destination's `join`, and a match by the
+`_Placement`. Each copy writes its own map-reduce, sharing only `common/cp.py`'s tools:
 
-- `_TreeCopy` acts in its map-reduce. A file is copied in its `reduce`, its directory made once first, where the
-  destination needs it. A directory's value is whether all in it went: a move deletes it then, else keeps it, and
-  each above it.
-- `_FlatCopy` only plans. It emits `("mkdir", dir)`, `("file", entry, target, dir)`, `("whole", entry, dir)` and
-  `("rmdir", entry, dir)`, and its operation sends a round of them, stage by stage: the directories, then the keys, by
-  `cp_files` or `mv_files` in batches, then a move's sources and directories.
+- `tree/cp.py`'s `_TreeCopy` acts. Its `map` copies a file, its directory made once first, where the destination
+  needs it. Its `reduce` makes an empty directory, and for a move deletes the source directory once all in it went:
+  its value is whether all went, False keeping each above it.
+- `flat/cp.py`'s `_FlatCopy` only schedules. It emits `("mkdir", dir)`, `("file", entry, target, dir)`,
+  `("whole", entry, target, dir)` and `("rmdir", entry, dir)`. Its operation reads them in rounds: the directories
+  made, the keys copied in batches by `cp_files` or `mv_files`, then a move's sources and directories cleaned up.
 
 A destination's `makedirs` makes its parents too: a storage making one level per request does so in its handler.
 

@@ -237,15 +237,16 @@ code: read it before adding a strategy or a handler.
   operation yields of each event.
 - cp and mv have two strategies each, as rm does, `tree/cp.py`'s and `flat/cp.py`'s. The source's handler
   chooses them by overriding `cp` and `mv`: the destination may be any storage.
-  - `_tree_cp` and `_tree_mv`, for real directories, act in their map-reduce, `_TreeCopy`: a destination directory
-    made once, before its first file, each file as it is listed, and for a move each source directory after all
-    below it. They list by `VisitDirectory` alone, and never send batches;
-  - `_flat_cp` and `_flat_mv`, for an object store, only plan in theirs, `_FlatCopy`, by `TraverseSubtree` alone. It
-    emits each operation, and its operation sends a round of them: the directories, then the keys, by `cp_files` or
-    `mv_files` in batches, then a move's sources and directories.
+  - `_tree_cp` and `_tree_mv`, for real directories, act in their map-reduce, `_TreeCopy`. Its `map` copies each
+    file as it is listed, its destination directory made once first, and its `reduce` cleans up each source
+    directory a move emptied. They list by `VisitDirectory` alone, and never send batches;
+  - `_flat_cp` and `_flat_mv`, for an object store, only schedule in theirs, `_FlatCopy`, by `TraverseSubtree`
+    alone. Its operation reads the events in rounds: the directories made, the keys copied in batches by
+    `cp_files` or `mv_files`, then a move's sources and directories cleaned up in batches.
 
-  Both build on `common.cp._Copy`, which places each match by the `_Placement`, and a path below one under its
-  directory's `_Dir`. `FsspecFlatHandler` and `FlatView` choose the flat ones. Never make `_tree_cp` batch.
+  Each writes its own map-reduce. They share only `common/cp.py`'s tools: `_start`, placing the paths into a
+  `_Placement` and reading the profile into `_Rules`, and the requests. `FsspecFlatHandler` and `FlatView` choose
+  the flat ones. Never make `_tree_cp` batch.
 - `_flat_mv` within a storage declaring `renames_files=False` copies its keys in batches, then deletes their sources in
   batches of `rm_batch_size`. Elsewhere, each file moves by `mv_file`, or by `mv_files` in batches.
 ### Packages
