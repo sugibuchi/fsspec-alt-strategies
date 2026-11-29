@@ -268,16 +268,16 @@ def _transfers(
         op._on_cancel = engine.cancel
         if plan.whole:
             _count(op, **{"roots_renamed" if move else "roots_copied": 0})
+        roots = _search_roots(src, path1, maxdepth=maxdepth)
         schedule = _Schedule(
             engine._emit_event,
             op,
             plan,
+            {root for root, _ in roots},
             # A path ending with "/" goes as its contents, never whole.
             whole=plan.whole and not (isinstance(path1, str) and path1.endswith("/")),
             missing_raises=isinstance(path1, str) and not has_magic(path1),
         )
-        roots = _search_roots(src, path1, maxdepth=maxdepth)
-        schedule.tops = {root for root, _ in roots}
         use_prefix = src.profile.recursive_ls_with_prefix is True
         # Each match takes all below it, maxdepth counted from it. A root's
         # entry is the plan's, else a directory's, its listing telling what it is.
@@ -648,6 +648,7 @@ class _Schedule(PathAction):
         emit_event: Any,
         op: Operation[Any, Any],
         plan: _Plan,
+        tops: set[str],
         *,
         whole: bool,
         missing_raises: bool,
@@ -657,7 +658,7 @@ class _Schedule(PathAction):
         self.plan = plan
         self.src = plan.src
         # The trees' roots, made from the paths given, not listed.
-        self.tops: set[str] = set()
+        self.tops = tops
         # Whether any path matched was found: none raises, as with fsspec's copy.
         self.found = False
         self.whole = whole

@@ -125,16 +125,16 @@ def _tree_rm(
         await handler.open()
         engine = TreeTraversal(max_running=max_running, split=handler.segments)
         op._on_cancel = engine.cancel
+        roots = _search_roots(handler, path, maxdepth=maxdepth)
         deletion = _TreeDeletion(
             engine._emit_event,
             op,
             handler,
+            {root for root, _ in roots},
             # rm_tree would delete what is deeper than maxdepth.
             use_rm_tree=maxdepth is None
             and handler.profile.deletes_directories is True,
         )
-        roots = _search_roots(handler, path, maxdepth=maxdepth)
-        deletion.tops = {root for root, _ in roots}
         # Each match takes all below it, maxdepth counted from it.
         tasks = [
             VisitDirectory(
@@ -226,15 +226,15 @@ def _flat_rm(
             split=handler.segments,
         )
         op._on_cancel = engine.cancel
+        roots = _search_roots(handler, path, maxdepth=maxdepth)
         deletion = _FlatDeletion(
             engine._emit_event,
             op,
             handler,
+            {root for root, _ in roots},
             batch_size,
             emptied=maxdepth is None,
         )
-        roots = _search_roots(handler, path, maxdepth=maxdepth)
-        deletion.tops = {root for root, _ in roots}
         use_prefix = handler.profile.recursive_ls_with_prefix is True
         # Each match takes all below it, maxdepth counted from it.
         tasks: list[PathTask] = []
@@ -287,13 +287,15 @@ class _Deletion(PathAction):
         emit_event: Any,
         op: Operation[str, RmState],
         handler: TreeFileOperationHandler,
+        tops: set[str],
     ) -> None:
         super().__init__(emit_event)
         self.op = op
         self.handler = handler
-        # The trees' roots, made from the paths given, not listed. A root
-        # missing is the task's to tell, by its own missing_raises.
-        self.tops: set[str] = set()
+        # The trees' roots, made from the paths given, not listed: their
+        # entries prove nothing exists. A root missing is the task's to tell,
+        # by its own missing_raises.
+        self.tops = tops
         # Whether any path matched was found: none raises, as with fsspec's rm.
         self.found = False
 
@@ -344,10 +346,11 @@ class _TreeDeletion(_Deletion):
         emit_event: Any,
         op: Operation[str, RmState],
         handler: TreeFileOperationHandler,
+        tops: set[str],
         *,
         use_rm_tree: bool,
     ) -> None:
-        super().__init__(emit_event, op, handler)
+        super().__init__(emit_event, op, handler, tops)
         # Each directory deleted whole by one rm_tree, unlisted: so only roots are.
         self.use_rm_tree = use_rm_tree
 
@@ -464,11 +467,12 @@ class _FlatDeletion(_Deletion):
         emit_event: Any,
         op: Operation[str, RmState],
         handler: TreeFileOperationHandler,
+        tops: set[str],
         batch_size: int,
         *,
         emptied: bool,
     ) -> None:
-        super().__init__(emit_event, op, handler)
+        super().__init__(emit_event, op, handler, tops)
         self.batch_size = batch_size
         # Whether the directories matched first are emptied: each may then have
         # a marker whatever its entry says. Not with maxdepth, as what is
