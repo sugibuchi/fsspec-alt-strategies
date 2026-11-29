@@ -83,7 +83,7 @@ async def test_paths_compare_by_segments() -> None:
 
 
 async def test_paths_split_as_given() -> None:
-    engine = TreeTraversal(max_running=1, split=lambda path: path.split("."))
+    engine = TreeTraversal(max_running=1, split=lambda path: tuple(path.split(".")))
     tasks = [_Node(engine, p, {}) for p in ["a.b-x", "a.b.c", "a.b"]]
     assert await _all(engine, tasks) == ["a.b", "a.b.c", "a.b-x"]
 

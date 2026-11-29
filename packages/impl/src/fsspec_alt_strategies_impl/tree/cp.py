@@ -656,7 +656,7 @@ class _Schedule(PathAction):
         self.names: dict[_Key, set[str]] = {}
 
     def key(self, name: str) -> _Key:
-        return tuple(self.src.segments(name))
+        return self.src.segments(name)
 
     def unlisted(self, entry: Entry, name: str) -> bool:
         """Whether a directory is a path given, on an object store, with nothing to show it exists."""
@@ -982,7 +982,7 @@ class _Pipeline:
     def keep(self, source: str) -> None:
         """Keep a source that stayed: its directory, and so all above it, stays too."""
         self.failed.add(source)
-        self.kept.add(tuple(self.src.segments(source))[:-1])
+        self.kept.add(self.src.segments(source)[:-1])
 
     def outcome(self, event: dict[str, Any]) -> tuple[str, str] | Exception:
         """What the operation yields of an outcome, its state's current its source."""
@@ -1331,7 +1331,7 @@ class _RemoveDirs(_Stage):
         return out
 
     def key(self, event: dict[str, Any]) -> _Key:
-        return tuple(self.src.segments(event["entry"]["name"]))
+        return self.src.segments(event["entry"]["name"])
 
     async def batch(self, ops: list[dict[str, Any]]) -> list[Any]:
         [event] = ops

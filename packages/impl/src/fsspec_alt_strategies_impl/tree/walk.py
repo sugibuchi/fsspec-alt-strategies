@@ -126,7 +126,7 @@ def _tree_walk(
         if topdown:
             action = PathAction(engine._emit_event)
             return _WalkTopDown(engine, entry, action, handler, **options)
-        top = len(tuple(handler.segments(path)))
+        top = len(handler.segments(path))
         action = _WalkBottomUp(engine._emit_event, handler, top, maxdepth)
         return _root_task(engine, entry, action, handler, **options)
 
@@ -209,7 +209,7 @@ def _unlisted(
     handler: TreeFileOperationHandler, top: int, maxdepth: int | None, entry: Entry
 ) -> bool:
     """Whether a directory is reduced unlisted, at ``maxdepth``: ``top`` is the root's segments counted."""
-    depth = len(tuple(handler.segments(entry["name"]))) - top
+    depth = len(handler.segments(entry["name"])) - top
     return maxdepth is not None and depth >= maxdepth
 
 

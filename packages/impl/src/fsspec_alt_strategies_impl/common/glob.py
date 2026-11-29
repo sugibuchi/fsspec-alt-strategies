@@ -260,7 +260,7 @@ class _TraversalTask(PathTask):
 
     def _segments(self, path: str) -> tuple[str, ...]:
         """A path's segments, the handler's: equal for two names `equals` matches."""
-        return tuple(self.handler.segments(path))
+        return self.handler.segments(path)
 
     async def _listing(self, recursive: bool) -> AsyncGenerator[Entry]:
         """The path's ``ils``, or with ``recursive`` its ``ils_recursive``, a permit of the handler's ``operation_limit`` held around each step.

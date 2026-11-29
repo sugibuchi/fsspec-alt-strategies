@@ -518,7 +518,7 @@ class _FlatDeletion(_Deletion):
 
     def key(self, name: str) -> _Key:
         """A path's key, by the handler's segments: never verified, as a listing gave it."""
-        return tuple(self.handler.segments(name))
+        return self.handler.segments(name)
 
     async def outcomes(
         self, engine: TreeTraversal, tasks: list[PathTask]

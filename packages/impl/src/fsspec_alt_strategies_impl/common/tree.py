@@ -302,7 +302,7 @@ class TreeTraversal:
         max_running: int,
         max_pending: int = 1000,
         max_events: int = 16,
-        split: Callable[[str], list[str]] | None = None,
+        split: Callable[[str], tuple[str, ...]] | None = None,
     ) -> None:
         assert max_running >= 1
         assert max_pending >= 1
@@ -312,7 +312,7 @@ class TreeTraversal:
         self.max_events = max_events
         # A path's segments: a strategy passes its handler's segments. By "/"
         # by default.
-        self.split = split or (lambda path: path.split("/"))
+        self.split = split or (lambda path: tuple(path.split("/")))
         # One condition over all the state: every change notifies, and each
         # waiter checks its own predicate.
         self._state = asyncio.Condition()
@@ -321,7 +321,7 @@ class TreeTraversal:
         # The same, in a heap by their path's segments, the leftmost first: the
         # order added breaks ties. One dropped from _pending_tasks, cancelled
         # before it starts, stays until popped, then is skipped.
-        self._heap: list[tuple[list[str], int, PathTask]] = []
+        self._heap: list[tuple[tuple[str, ...], int, PathTask]] = []
         self._added = itertools.count()
         self._running_tasks: set[PathTask] = set()
         self._waiting_tasks: set[PathTask] = set()
