@@ -312,7 +312,7 @@ _Key = tuple[str, ...]
 
 
 class _Deletion(PathAction):
-    """What both deletions share: the operation's state, each path's deletion, and the outcomes it yields.
+    """What both deletions share: the operation's state, and the outcomes it yields.
 
     A matched path is deleted, with all below it, and one only on the way to
     the matches is kept. `outcomes` runs the traversal, and gives what each
@@ -334,12 +334,6 @@ class _Deletion(PathAction):
         self.missing_raises = missing_raises
         # Whether any path matched was found: none raises, as with fsspec's rm.
         self.found = False
-
-    async def map(self, entry: Entry, match: bool, parent_value: Any) -> Any:
-        return match  # Deleted, with all below it: else only on the way.
-
-    async def failed(self, entry: Entry) -> Any:
-        return False  # Kept, with all in it.
 
     def outcomes(
         self, engine: TreeTraversal, tasks: list[PathTask]
@@ -373,6 +367,74 @@ class _Deletion(PathAction):
             files_deleted=state.files_deleted + files,
             directories_deleted=(state.directories_deleted or 0) + directories,
         )
+
+
+class _TreeDeletion(_Deletion):
+    """`_tree_rm`'s map-reduce, which deletes: each file in its reduce, and each directory after all below it.
+
+    Each outcome is emitted as the traversal's event as its request ends. A
+    directory's value is whether all below it is gone: False keeps it, and
+    each above it.
+    """
+
+    def __init__(
+        self,
+        emit_event: Any,
+        op: Operation[str, RmState],
+        handler: TreeFileOperationHandler,
+        *,
+        use_rm_tree: bool,
+        missing_raises: bool,
+    ) -> None:
+        super().__init__(emit_event, op, handler, missing_raises=missing_raises)
+        # Each directory deleted whole by one rm_tree, unlisted: so only roots are.
+        self.use_rm_tree = use_rm_tree
+
+    def outcomes(
+        self, engine: TreeTraversal, tasks: list[PathTask]
+    ) -> AsyncGenerator[Any]:
+        return engine.events(tasks)
+
+    def descends(self, entry: Entry, value: Any) -> bool:
+        return not (self.use_rm_tree and value)
+
+    async def map(self, entry: Entry, match: bool, parent_value: Any) -> Any:
+        return match  # Deleted, with all below it: else only on the way.
+
+    async def failed(self, entry: Entry) -> Any:
+        return False  # Kept, with all in it.
+
+    async def reduce(
+        self, entry: Entry, match: bool, value: Any, values: AsyncGenerator[Any]
+    ) -> Any:
+        if not match:
+            async for _ in values:
+                pass
+            return None  # Only on the way to the matches: kept.
+        if entry["type"] != "directory":
+            self.count_found(1)
+            return await self.emitted(await self.delete_file(entry))
+        if self.use_rm_tree:
+            return await self.delete_tree(entry)
+        gone = True
+        async for below in values:
+            gone &= below is True
+        if not gone:
+            return False  # Kept, with what stayed in it.
+        return await self.emitted(
+            await self.delete(self.handler.rmdir, entry, directory=True)
+        )
+
+    async def delete_file(self, entry: Entry) -> Any:
+        """Delete a file by ``rm_file``: its outcome, as `_delete` gives it."""
+        return await self.delete(self.handler.rm_file, entry, directory=False)
+
+    async def delete_tree(self, entry: Entry) -> bool:
+        """Delete a directory whole, by one ``rm_tree``: whether it is gone."""
+        outcome = await self.delete(self.handler.rm_tree, entry, directory=True)
+        if outcome == () and self.missing_raises:
+            raise FileNotFoundError(self.handler.trim(entry["name"]))
+        return await self.emitted(outcome)
 
     async def delete(
         self,
@@ -411,68 +473,6 @@ class _Deletion(PathAction):
         except Exception as error:
             return (entry, error)
         return ("deleted", entry["name"], directory) if sent else None
-
-
-class _TreeDeletion(_Deletion):
-    """`_tree_rm`'s map-reduce, which deletes: each file in its reduce, and each directory after all below it.
-
-    Each outcome is emitted as the traversal's event as its request ends. A
-    directory's value is whether all below it is gone: False keeps it, and
-    each above it.
-    """
-
-    def __init__(
-        self,
-        emit_event: Any,
-        op: Operation[str, RmState],
-        handler: TreeFileOperationHandler,
-        *,
-        use_rm_tree: bool,
-        missing_raises: bool,
-    ) -> None:
-        super().__init__(emit_event, op, handler, missing_raises=missing_raises)
-        # Each directory deleted whole by one rm_tree, unlisted: so only roots are.
-        self.use_rm_tree = use_rm_tree
-
-    def outcomes(
-        self, engine: TreeTraversal, tasks: list[PathTask]
-    ) -> AsyncGenerator[Any]:
-        return engine.events(tasks)
-
-    def descends(self, entry: Entry, value: Any) -> bool:
-        return not (self.use_rm_tree and value)
-
-    async def reduce(
-        self, entry: Entry, match: bool, value: Any, values: AsyncGenerator[Any]
-    ) -> Any:
-        if not match:
-            async for _ in values:
-                pass
-            return None  # Only on the way to the matches: kept.
-        if entry["type"] != "directory":
-            self.count_found(1)
-            return await self.emitted(await self.delete_file(entry))
-        if self.use_rm_tree:
-            return await self.delete_tree(entry)
-        gone = True
-        async for below in values:
-            gone &= below is True
-        if not gone:
-            return False  # Kept, with what stayed in it.
-        return await self.emitted(
-            await self.delete(self.handler.rmdir, entry, directory=True)
-        )
-
-    async def delete_file(self, entry: Entry) -> Any:
-        """Delete a file by ``rm_file``: its outcome, as `_delete` gives it."""
-        return await self.delete(self.handler.rm_file, entry, directory=False)
-
-    async def delete_tree(self, entry: Entry) -> bool:
-        """Delete a directory whole, by one ``rm_tree``: whether it is gone."""
-        outcome = await self.delete(self.handler.rm_tree, entry, directory=True)
-        if outcome == () and self.missing_raises:
-            raise FileNotFoundError(self.handler.trim(entry["name"]))
-        return await self.emitted(outcome)
 
     async def emitted(self, outcome: Any) -> bool:
         """Emit an outcome, if any: whether the path is gone."""
