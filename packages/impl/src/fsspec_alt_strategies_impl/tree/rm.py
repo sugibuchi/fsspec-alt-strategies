@@ -235,12 +235,12 @@ def _flat_rm(
         )
         roots = _search_roots(handler, path, maxdepth=maxdepth)
         deletion.tops = {root for root, _ in roots}
-        narrowed = handler.profile.recursive_ls_with_prefix is True
+        use_prefix = handler.profile.recursive_ls_with_prefix is True
         # Each match takes all below it, maxdepth counted from it.
         tasks: list[PathTask] = []
         for root, group in roots:
             # Narrowed to what every match starts with, where the storage lists so.
-            prefix = _shared_start([s.literal for s in group]) if narrowed else None
+            prefix = _shared_start([s.literal for s in group]) if use_prefix else None
             tasks.append(
                 TraverseSubtree(
                     engine,

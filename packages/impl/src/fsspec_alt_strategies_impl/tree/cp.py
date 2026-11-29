@@ -278,13 +278,13 @@ def _transfers(
         )
         roots = _search_roots(src, path1, maxdepth=maxdepth)
         schedule.tops = {root for root, _ in roots}
-        narrowed = src.profile.recursive_ls_with_prefix is True
+        use_prefix = src.profile.recursive_ls_with_prefix is True
         # Each match takes all below it, maxdepth counted from it. A root's
         # entry is the plan's, else a directory's, its listing telling what it is.
         tasks: list[PathTask] = []
         for root, group in roots:
             # Narrowed to what every match starts with, where the storage lists so.
-            prefix = _shared_start([s.literal for s in group]) if narrowed else None
+            prefix = _shared_start([s.literal for s in group]) if use_prefix else None
             tasks.append(
                 _root(
                     engine,
