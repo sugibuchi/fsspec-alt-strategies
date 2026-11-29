@@ -28,7 +28,6 @@ from ..common.cp import (
     _IntoItself,
     _map_event,
     _parent,
-    _request,
     _rm_request,
     _rmdir,
     _send,
@@ -36,7 +35,7 @@ from ..common.cp import (
     _top,
     _unlisted,
 )
-from ..common.glob import PathAction, VisitDirectory
+from ..common.glob import PathOperation, VisitDirectory
 from ..common.handler import StoragePath
 from ..common.operation import Operation
 from ..common.paths import _check_maxdepth
@@ -46,7 +45,7 @@ from ..common.tree import TreeTraversal
 from .walk import _MAX_RUNNING
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Sequence
+    from collections.abc import AsyncGenerator, Coroutine, Sequence
 
     from ..common.cp import _Placement, _Rules
     from ..common.handler import Entry, StorageHandler
@@ -310,7 +309,7 @@ class _Dir:
         self.way = way
 
 
-class _TreeCopy(PathAction):
+class _TreeCopy(PathOperation):
     """`_tree_cp`'s and `_tree_mv`'s map-reduce, which acts.
 
     ``map`` places each path: a match by the `_Placement`, a path below one
@@ -339,9 +338,8 @@ class _TreeCopy(PathAction):
         maxdepth: int | None,
         whole: bool,
     ) -> None:
-        super().__init__(emit_event)
-        self.op = op
-        self.src = src
+        super().__init__(emit_event, op, src)
+        self.src = src  # The handler, its requests' limit's: typed as the source.
         self.dst = dst
         self.transfer = transfer
         self.placement = placement
@@ -393,19 +391,27 @@ class _TreeCopy(PathAction):
                 )
             )
 
-        went = await _request(self.op, self.src, makedirs)
-        if isinstance(went, Exception):
-            await self._emit_event(({"name": directory.source}, went))
-        elif went:
+        try:
+            went = await self.fs_operation(makedirs())
+        except Exception as error:
+            await self._emit_event(({"name": directory.source}, error))
+            return False
+        if went:
             directory.entry = entries[0]
-        return went is True
+        return went
 
     async def done(
-        self, entry: Entry, target: str, went: bool | Exception, **counts: int
+        self,
+        entry: Entry,
+        target: str,
+        request: Coroutine[Any, Any, Any] | None,
+        **counts: int,
     ) -> bool:
-        """Emit a request's outcome, counted: whether it went."""
-        if isinstance(went, Exception):
-            await self._emit_event((entry, went))
+        """Send a request by `fs_operation`, and emit its outcome, counted: whether it went. None goes with no request."""
+        try:
+            went = request is None or await self.fs_operation(request)
+        except Exception as error:
+            await self._emit_event((entry, error))
             return False
         if went:
             _count(self.op, **counts)
@@ -482,21 +488,17 @@ class _TreeCopy(PathAction):
         _count(self.op, files_found=1)
         if self.rules.parents_required and not await self.made(parent):
             return False  # Its directory's error tells.
-        went = await _request(
-            self.op,
-            self.src,
-            lambda: _send(
-                self.transfer,
-                self.dst,
-                entry,
-                target,
-                move=self.move,
-                missing=self.placement.missing_at(target),
-                parent=parent.entry,
-            ),
+        send = _send(
+            self.transfer,
+            self.dst,
+            entry,
+            target,
+            move=self.move,
+            missing=self.placement.missing_at(target),
+            parent=parent.entry,
         )
         done = "files_moved" if self.move else "files_copied"
-        return await self.done(entry, target, went, **{done: 1})
+        return await self.done(entry, target, send, **{done: 1})
 
     async def copy_match(self, entry: Entry, target: StoragePath, parent: _Dir) -> Any:
         """A directory matched, where matches may go whole: by one request if its target is missing, else walked."""
@@ -522,12 +524,10 @@ class _TreeCopy(PathAction):
         if parent.target and needs_parent and not await self.made(parent):
             return False
         tree = self.src.mv_tree if self.move else self.src.cp_tree
-        hint = parent.entry
-        went = await _request(
-            self.op, self.src, lambda: tree(entry, target, parent=hint)
-        )
         root = "roots_renamed" if self.move else "roots_copied"
-        return await self.done(entry, target, went, **{root: 1})
+        return await self.done(
+            entry, target, tree(entry, target, parent=parent.entry), **{root: 1}
+        )
 
     async def goes_whole(self, target: StoragePath) -> bool | Exception:
         """Whether a match can go whole, its target missing: an error asking is returned."""
@@ -576,8 +576,10 @@ class _TreeCopy(PathAction):
         if not gone or not self.move:
             return gone
         source = {**entry, "name": name}
-        if not _rm_request(self.rules, source, self.roots, self.maxdepth):
-            went: bool | Exception = True
-        else:
-            went = await _request(self.op, self.src, lambda: _rmdir(self.src, source))
-        return await self.done(source, value.target, went, directories_moved=1)
+        # One with no object of its own is counted, with no request.
+        rmdir = (
+            _rmdir(self.src, source)
+            if _rm_request(self.rules, source, self.roots, self.maxdepth)
+            else None
+        )
+        return await self.done(source, value.target, rmdir, directories_moved=1)

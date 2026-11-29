@@ -51,7 +51,10 @@ stops at once. A listing's error ends the path's task alike, its directories
 not reduced, but goes as ``on_error`` says: emitted, called back, left out
 or raised. The root's is always raised.
 
-This module depends on `handler`, `patterns` and `tree`.
+`PathOperation` is the action of a strategy changing the storage: it sends
+each request under the handler's limit and the operation's cancelling.
+
+This module depends on `handler`, `operation`, `patterns` and `tree`.
 """
 
 from __future__ import annotations
@@ -61,7 +64,7 @@ from collections.abc import Callable
 from contextlib import aclosing
 from typing import TYPE_CHECKING, Any, Literal
 
-from .tree import PathTask
+from .tree import PathTask, _write
 
 if TYPE_CHECKING:
     from collections.abc import (
@@ -73,6 +76,7 @@ if TYPE_CHECKING:
     )
 
     from .handler import Entry, StorageHandler
+    from .operation import Operation
     from .patterns import _Search
     from .tree import TreeTraversal
 
@@ -169,6 +173,43 @@ class PathAction:
         does.
         """
         return None
+
+
+class PathOperation(PathAction):
+    """A `PathAction` sending requests of an operation to a storage: rm's, cp's and mv's.
+
+    `fs_operation` sends each request as the strategies must: under a permit
+    of the handler's ``operation_limit``, none started once the operation is
+    cancelling, and each run to its end, as a `tree._write`.
+    """
+
+    def __init__(
+        self,
+        emit_event: Callable[[Any], Coroutine[Any, Any, None]],
+        op: Operation[Any, Any],
+        handler: StorageHandler,
+    ) -> None:
+        super().__init__(emit_event)
+        self.op = op
+        self.handler = handler
+
+    async def fs_operation(self, coro: Coroutine[Any, Any, Any]) -> bool:
+        """Run a request on the storage: whether it was sent, its error raised.
+
+        Once the operation is cancelling, the request is closed unsent. A
+        task closed waits for one in flight, so that its outcome is known to
+        the storage.
+        """
+
+        async def limited() -> bool:
+            async with self.handler.operation_limit:
+                if self.op.cancelling():
+                    coro.close()
+                    return False
+                await coro
+                return True
+
+        return await _write(limited())
 
 
 class _TraversalTask(PathTask):

@@ -5,10 +5,11 @@
 `_start` opens both handlers and reads where the paths given go, as fsspec's
 ``copy`` places them, into a `_Placement`, and the destination's profile into
 `_Rules`. The rest are each copy's tools: `_top` places a match, `_send`
-sends a file, `_request` runs a request, and `_map_event` maps an event to
-what the operation yields. Each strategy writes its own map-reduce.
+sends a file, and `_map_event` maps an event to what the operation yields.
+Each strategy writes its own map-reduce, on a `glob.PathOperation`, which
+sends the requests.
 
-This module depends on `handler`, `operation`, `patterns` and `tree`.
+This module depends on `handler`, `operation` and `patterns`.
 """
 
 from __future__ import annotations
@@ -19,10 +20,9 @@ from glob import has_magic
 from typing import TYPE_CHECKING, Any, cast
 
 from .patterns import _search_roots
-from .tree import _write
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Sequence
+    from collections.abc import Sequence
 
     from .handler import Entry, StorageHandler, StoragePath
     from .operation import Operation
@@ -229,24 +229,6 @@ def _into_itself(group: BaseExceptionGroup[Any]) -> BaseException | None:
     while isinstance(first, BaseExceptionGroup):
         first = first.exceptions[0]
     return first
-
-
-async def _request(
-    op: Operation[Any, Any], src: StorageHandler, request: Callable[[], Awaitable[Any]]
-) -> bool | Exception:
-    """Run a request under a permit of the source's limit, to its end even when closed: whether it went, or its error. None starts once cancelled."""
-
-    async def limited() -> bool:
-        async with src.operation_limit:
-            if op.cancelling():
-                return False
-            await request()
-            return True
-
-    try:
-        return await _write(limited())
-    except Exception as error:
-        return error
 
 
 async def _send(

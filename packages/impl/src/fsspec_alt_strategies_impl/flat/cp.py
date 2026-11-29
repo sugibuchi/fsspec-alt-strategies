@@ -29,7 +29,6 @@ from ..common.cp import (
     _IntoItself,
     _map_event,
     _parent,
-    _request,
     _rm_request,
     _rmdir,
     _send,
@@ -37,7 +36,7 @@ from ..common.cp import (
     _top,
     _unlisted,
 )
-from ..common.glob import PathAction, TraverseSubtree
+from ..common.glob import PathOperation, TraverseSubtree
 from ..common.handler import FileTransfer, StoragePath
 from ..common.operation import Operation
 from ..common.paths import _check_maxdepth
@@ -49,7 +48,7 @@ from ..common.tree import TreeTraversal, _write
 from ..tree.walk import _MAX_RUNNING
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Sequence
+    from collections.abc import AsyncGenerator, Coroutine, Sequence
 
     from ..common.cp import _Placement, _Rules
     from ..common.handler import Entry, StorageHandler
@@ -298,7 +297,7 @@ class _Dir:
         self.way = way
 
 
-class _FlatCopy(PathAction):
+class _FlatCopy(PathOperation):
     """`_flat_cp`'s and `_flat_mv`'s map-reduce, which schedules, and `round`, which sends.
 
     ``map`` places each path as `tree.cp`'s does, and emits ``("file", entry,
@@ -328,9 +327,8 @@ class _FlatCopy(PathAction):
         batch_size: int,
         copies: bool,
     ) -> None:
-        super().__init__(emit_event)
-        self.op = op
-        self.src = src
+        super().__init__(emit_event, op, src)
+        self.src = src  # The handler, its requests' limit's: typed as the source.
         self.dst = dst
         self.transfer = transfer
         self.placement = placement
@@ -516,35 +514,47 @@ class _FlatCopy(PathAction):
                     )
                 )
 
-            went = await _request(self.op, self.src, makedirs)
-            if went is True:
-                directory.entry = entries[0]
-                return []
+            try:
+                if await self.fs_operation(makedirs()):
+                    directory.entry = entries[0]
+                    return []
+                failed: list[Any] = []
+            except Exception as error:
+                failed = [({"name": directory.source}, error)]
             directory.made = None  # What goes in it is kept.
-            return [({"name": directory.source}, went)] if went else []
+            return failed
 
         return [o for out in await asyncio.gather(*map(make, directories)) for o in out]
 
     async def one(self, entry: Entry, target: StoragePath, parent: _Dir) -> list[Any]:
         """A key sent alone by the transfer: its events."""
-        went = await _request(
-            self.op,
-            self.src,
-            lambda: _send(
-                self.transfer,
-                self.dst,
-                entry,
-                target,
-                move=self.move,
-                missing=self.placement.missing_at(target),
-                parent=parent.entry,
-            ),
+        send = _send(
+            self.transfer,
+            self.dst,
+            entry,
+            target,
+            move=self.move,
+            missing=self.placement.missing_at(target),
+            parent=parent.entry,
         )
-        if isinstance(went, Exception):
-            return [(entry, went)]
+        done = "files_moved" if self.move else "files_copied"
+        return await self.done(entry, target, send, **{done: 1})
+
+    async def done(
+        self,
+        entry: Entry,
+        target: str,
+        request: Coroutine[Any, Any, Any] | None,
+        **counts: int,
+    ) -> list[Any]:
+        """Send a request by `fs_operation`: its events, counted. None goes with no request."""
+        try:
+            went = request is None or await self.fs_operation(request)
+        except Exception as error:
+            return [(entry, error)]
         if not went:
             return []
-        _count(self.op, **{"files_moved" if self.move else "files_copied": 1})
+        _count(self.op, **counts)
         return [("done", entry["name"], target)]
 
     async def batch(self, files: list[tuple[Entry, StoragePath, _Dir]]) -> list[Any]:
@@ -600,16 +610,10 @@ class _FlatCopy(PathAction):
         if parent.made is None:
             return []  # Its directory's error tells.
         tree = self.src.mv_tree if self.move else self.src.cp_tree
-        hint = parent.entry
-        went = await _request(
-            self.op, self.src, lambda: tree(entry, target, parent=hint)
+        root = "roots_renamed" if self.move else "roots_copied"
+        return await self.done(
+            entry, target, tree(entry, target, parent=parent.entry), **{root: 1}
         )
-        if isinstance(went, Exception):
-            return [(entry, went)]
-        if not went:
-            return []
-        _count(self.op, **{"roots_renamed" if self.move else "roots_copied": 1})
-        return [("done", entry["name"], target)]
 
     async def remove_sources(self, events: list[Any]) -> list[Any]:
         """Delete the sources a move copied, by ``rm_files``, in batches of ``rm_batch_size``, even once cancelled: the events."""
@@ -644,17 +648,13 @@ class _FlatCopy(PathAction):
     async def remove_dirs(self, events: list[Any]) -> list[Any]:
         """Delete the source directories a move emptied, at once, those with no object of their own counted with no request: their events."""
 
-        async def remove(entry: Entry, directory: _Dir) -> list[Any]:
-            if _rm_request(self.rules, entry, self.roots, self.maxdepth):
-                went = await _request(
-                    self.op, self.src, lambda: _rmdir(self.src, entry)
-                )
-                if isinstance(went, Exception):
-                    return [(entry, went)]
-                if not went:
-                    return []
-            _count(self.op, directories_moved=1)
-            return [("done", entry["name"], directory.target)]
+        def remove(entry: Entry, directory: _Dir) -> Coroutine[Any, Any, list[Any]]:
+            rmdir = (
+                _rmdir(self.src, entry)
+                if _rm_request(self.rules, entry, self.roots, self.maxdepth)
+                else None
+            )
+            return self.done(entry, directory.target, rmdir, directories_moved=1)
 
         return [
             o

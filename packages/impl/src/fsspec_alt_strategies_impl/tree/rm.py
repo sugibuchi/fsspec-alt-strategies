@@ -26,7 +26,7 @@ from ..common.operation import Operation
 from ..common.paths import _check_maxdepth
 from ..common.patterns import _search_roots
 from ..common.rm import _check_found, _Deletion
-from ..common.tree import TreeTraversal, _write
+from ..common.tree import TreeTraversal
 from .walk import _MAX_RUNNING
 
 if TYPE_CHECKING:
@@ -229,31 +229,24 @@ class _TreeDeletion(_Deletion):
         *,
         directory: bool,
     ) -> Any:
-        """Delete a path by `func`, a primitive, as a `common.tree._write`: its outcome, or None if not sent.
+        """Delete a path by `func`, a primitive, by `fs_operation`: its outcome, or None if not sent.
 
-        It holds a permit of the handler's ``operation_limit`` while it runs,
-        and checks for cancelling once it has it: so none starts once the
-        operation is cancelled. A file found already gone is deleted. A
-        directory found already gone, which then was none, e.g. an object
-        store's, is ``()``: it is not yielded.
+        A file found already gone is deleted. A directory found already gone,
+        which then was none, e.g. an object store's, is ``()``: it is not
+        yielded.
         """
-        handler = self.handler
-        entry = {**entry, "name": handler.trim(entry["name"])}
+        entry = {**entry, "name": self.handler.trim(entry["name"])}
 
-        async def run() -> bool:
-            async with handler.operation_limit:
-                if self.op.cancelling():
-                    return False
-                try:
-                    await func(entry)
-                except FileNotFoundError:
-                    if directory:
-                        raise
-                self.counted(files=not directory, directories=directory)
-                return True
+        async def run() -> None:
+            try:
+                await func(entry)
+            except FileNotFoundError:
+                if directory:
+                    raise
+            self.counted(files=not directory, directories=directory)
 
         try:
-            sent = await _write(run())
+            sent = await self.fs_operation(run())
         except FileNotFoundError:
             return ()
         except Exception as error:

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """What the recursive deletions share: their action's state, and what they yield.
 
-`_Deletion` is the `glob.PathAction` both `tree.rm._tree_rm` and
+`_Deletion` is the `glob.PathOperation` both `tree.rm._tree_rm` and
 `flat.rm._flat_rm` build on: the operation's state counted, and each event
 mapped to what the operation yields. `_check_found` raises for a deletion,
 copy or move that matched nothing, as fsspec's methods raise.
@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
-from .glob import PathAction
+from .glob import PathOperation
 
 if TYPE_CHECKING:
     from fsspec_alt_strategies.states import RmState
@@ -32,7 +32,7 @@ def _check_found(op: Operation[Any, Any], found: bool, path: Any) -> None:
         raise FileNotFoundError(path)
 
 
-class _Deletion(PathAction):
+class _Deletion(PathOperation):
     """What both deletions share: the operation's state, and what it yields of each event.
 
     A matched path is deleted, with all below it, and one only on the way to
@@ -48,9 +48,7 @@ class _Deletion(PathAction):
         handler: StorageHandler,
         roots: set[str],
     ) -> None:
-        super().__init__(emit_event)
-        self.op = op
-        self.handler = handler
+        super().__init__(emit_event, op, handler)
         # The trees' roots, made from the paths given, not listed: their
         # entries prove nothing exists. A root missing is the task's to tell,
         # by its own missing_raises.
