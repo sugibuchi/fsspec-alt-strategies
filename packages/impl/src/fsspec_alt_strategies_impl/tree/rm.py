@@ -483,12 +483,12 @@ class _TreeDeletion(_Deletion):
 
 
 class _FlatDeletion(_Deletion):
-    """`_flat_rm`'s map-reduce, which only plans, and `consume`, which deletes.
+    """`_flat_rm`'s map-reduce, which only plans, and `outcomes`, which deletes.
 
     A file's `reduce` emits its entry. So does a directory's where it has a
     marker, or is a root emptied, with ``"marker"``, as it has an object to
     delete. The events are only these: each root is one `TraverseSubtree`,
-    whose listing's error is raised, never emitted. `consume` deletes a
+    whose listing's error is raised, never emitted. `outcomes` deletes a
     round of them by ``rm_files``, in batches of ``rm_batch_size``, in no
     order. Each path deleted is an outcome ``("deleted", path,
     is_directory)``, and each error ``(entry, error)``.
@@ -521,16 +521,27 @@ class _FlatDeletion(_Deletion):
     async def outcomes(
         self, engine: TreeTraversal, tasks: list[PathTask]
     ) -> AsyncGenerator[Any]:
-        """The outcomes of each batch of the traversal's events, as `consume` deletes it.
+        """The outcomes of the keys and markers the traversal emits, deleted a round at a time.
 
-        A batch is what the traversal emitted while the last was consumed, at
-        most ``max_events``: so the traversal runs ahead by one batch, no more.
+        A round is what the traversal emitted while the last was deleted, at
+        most ``max_events``: so the traversal runs ahead by one round, no more.
+        Its batches of ``rm_batch_size`` go at once.
         """
-        batches = engine.event_batches(tasks, engine.max_events)
-        async with aclosing(batches):
-            async for events in batches:
-                for outcome in await self.consume(events):
-                    yield outcome
+        size = self.batch_size
+        rounds = engine.event_batches(tasks, engine.max_events)
+        async with aclosing(rounds):
+            async for keys in rounds:
+                if self.op.cancelling():
+                    continue  # Nothing new sent: the traversal ends.
+                batches = await asyncio.gather(
+                    *(
+                        self.delete_batch(keys[i : i + size])
+                        for i in range(0, len(keys), size)
+                    )
+                )
+                for batch in batches:
+                    for outcome in batch:
+                        yield outcome
 
     async def map(self, entry: Entry, match: bool, parent_value: Any) -> Any:
         if match and not parent_value and self.emptied:
@@ -562,16 +573,6 @@ class _FlatDeletion(_Deletion):
     def trimmed(self, entry: Entry) -> Entry:
         """An entry to delete, its name as ``rm_files`` takes it."""
         return {**entry, "name": self.handler.trim(entry["name"])}
-
-    async def consume(self, keys: list[Entry]) -> list[Any]:
-        """Delete a round of the keys and markers emitted, by ``rm_files``: their outcomes."""
-        if self.op.cancelling():
-            return []
-        size = self.batch_size
-        batches = await asyncio.gather(
-            *(self.delete_batch(keys[i : i + size]) for i in range(0, len(keys), size))
-        )
-        return [outcome for batch in batches for outcome in batch]
 
     async def delete_batch(self, entries: list[Entry]) -> list[Any]:
         """A batch's outcomes, by the handler's ``rm_files``: an error raised fails it whole.
