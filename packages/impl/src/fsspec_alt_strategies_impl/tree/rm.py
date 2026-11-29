@@ -30,10 +30,9 @@ from fsspec_alt_strategies.states import RmState
 from ..common.glob import PathAction, TraverseSubtree, VisitDirectory
 from ..common.operation import Operation
 from ..common.paths import _check_maxdepth
-from ..common.patterns import _Search
 from ..common.strategy import _check_batch_size
 from ..common.tree import PathTask, TreeTraversal, _write
-from .glob import _shared_start, _walks
+from .glob import _search_roots, _shared_start
 from .walk import _MAX_RUNNING
 
 if TYPE_CHECKING:
@@ -271,13 +270,9 @@ def _match_tasks(
     directory's, its listing telling what it is. ``narrowed`` lists a tree by
     what its matches start with.
     """
-    searches = [
-        _Search(handler.trim(given), given.endswith("/"), True, maxdepth)
-        for given in ([path] if isinstance(path, str) else path)
-    ]
     tasks: list[PathTask] = []
     tops: set[str] = set()
-    for root, group in _walks(searches):
+    for root, group in _search_roots(handler, path, maxdepth=maxdepth):
         tops.add(root)
         options: dict[str, Any] = {}
         if narrowed:

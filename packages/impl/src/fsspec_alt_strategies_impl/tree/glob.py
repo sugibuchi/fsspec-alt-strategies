@@ -127,15 +127,11 @@ def _tree_glob(
     whole segment.
     """
     _check_maxdepth(maxdepth)
-    searches = [
-        _Search(handler.trim(pattern), pattern.endswith("/"), withdirs, maxdepth)
-        for pattern in ([path] if isinstance(path, str) else path)
-    ]
+    walks = _search_roots(handler, path, withdirs=withdirs, maxdepth=maxdepth)
 
     async def run(
         op: Operation[dict[str, Any], GlobState],
     ) -> AsyncGenerator[dict[str, Any] | Exception]:
-        walks = _walks(searches)
         alone = [(root, group) for root, group in walks if _alone(root, group)]
         infos = _infos(handler, alone, op)
         async with aclosing(infos):
@@ -161,12 +157,24 @@ def _alone(root: str, searches: list[_Search]) -> bool:
     return bool(root) and not any(s.descend(entry) for s in searches)
 
 
-def _walks(searches: list[_Search]) -> list[tuple[str, list[_Search]]]:
-    """The roots to walk, each with the patterns it serves.
+def _search_roots(
+    handler: TreeFileOperationHandler,
+    path: StoragePath | Sequence[StoragePath],
+    *,
+    withdirs: bool = True,
+    maxdepth: int | None = None,
+) -> list[tuple[str, list[_Search]]]:
+    """The roots to walk for glob patterns, each with the patterns, split and compiled, that it serves.
 
-    A pattern whose literal root is inside another's is walked from that root:
-    their trees are one.
+    ``path`` is a pattern, or patterns, as `_tree_glob` takes them: a
+    trailing "/" matches only directories. A pattern whose literal root is
+    inside another's is walked from that root: their trees are one. It
+    raises ValueError if a ``**`` is not a whole segment.
     """
+    searches = [
+        _Search(handler.trim(given), given.endswith("/"), withdirs, maxdepth)
+        for given in ([path] if isinstance(path, str) else path)
+    ]
     roots = sorted({s.root for s in searches})
     tops = [r for r in roots if not any(_inside(r, o) for o in roots if o != r)]
     return [
