@@ -512,6 +512,17 @@ async def test_a_missing_root_raises_as_without_rm_tree(
         )
 
 
+async def test_a_missing_root_of_a_list_matches_nothing_with_rm_tree(
+    hierarchical_fs: SimulatedFileSystem,
+) -> None:
+    _tree(hierarchical_fs)
+    rm_tree = _rm_tree(hierarchical_fs)
+    deleted, errors = await _collect_with_errors(
+        _rm(hierarchical_fs, ["missing", "data"], rm_tree=rm_tree, profile=_DELETES)
+    )
+    assert (deleted, errors) == (["data"], [])
+
+
 async def test_rm_tree_is_unused_unless_declared(
     hierarchical_fs: SimulatedFileSystem,
 ) -> None:
