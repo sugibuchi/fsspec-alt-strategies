@@ -328,6 +328,8 @@ class TreeTraversal:
         # Unbounded: _emit_event waits for room itself, the traversal's own
         # events never.
         self._events: asyncio.Queue[Any] = asyncio.Queue()
+        # The traversal's own event that `_ready` took, for events to read next.
+        self._held: _End | _Failed | None = None
         # The tasks given to events whose error is not raised yet: their
         # failure ends the traversal. One is dropped once its error is raised,
         # by events or by an _aclose, so that none raises it again.
@@ -360,34 +362,22 @@ class TreeTraversal:
         a CancelledError, that error is raised, with their ExceptionGroup as
         its context.
         """
-        async with aclosing(self.event_batches(tasks, 1)) as batches:
-            async for batch in batches:
-                yield batch[0]
-
-    async def event_batches(
-        self, tasks: Iterable[PathTask], size: int
-    ) -> AsyncGenerator[list[Any]]:
-        """Run ``tasks`` as `events` does, yielding their events in batches: those ready, at most ``size``.
-
-        A batch waits for its first event only, then takes those already
-        emitted. So a consumer acting on each batch, e.g. deleting its paths,
-        reads what the traversal emitted meanwhile, up to ``max_events``.
-        """
         self._start(tasks)
         try:
             while True:
-                if self._closed and self._events.empty():
+                if self._closed and self._held is None and self._events.empty():
                     break  # No event is emitted once closed: all are read.
-                batch, event = self._take_ready(await self._events.get(), size)
+                event, self._held = self._held, None
+                if event is None:
+                    event = await self._events.get()
                 async with self._state:
-                    self._state.notify_all()  # Room for events more.
-                if batch:
-                    yield batch
+                    self._state.notify_all()  # Room for an event more.
                 if isinstance(event, _End):
                     break
                 elif isinstance(event, _Failed):
                     self._initial.discard(event.task)  # Raised: not again.
                     raise event.error
+                yield event
         except GeneratorExit:
             # Closed early by the caller: aclose swallows GeneratorExit, so the
             # closing errors replace it, or they would be lost.
@@ -403,15 +393,36 @@ class TreeTraversal:
             raise
         await self._aclose()
 
-    def _take_ready(self, event: Any, size: int) -> tuple[list[Any], Any]:
-        """A batch from ``event`` on, of the events ready, at most ``size``: and the traversal's own event ending it, if any."""
-        batch: list[Any] = []
-        while not isinstance(event, (_End, _Failed)):
-            batch.append(event)
-            if len(batch) >= size or self._events.empty():
-                return batch, None
+    async def event_batches(
+        self, tasks: Iterable[PathTask], size: int
+    ) -> AsyncGenerator[list[Any]]:
+        """Run ``tasks`` as `events` does, yielding their events in batches: those ready, at most ``size``.
+
+        A batch waits for its first event only, then takes those already
+        emitted. So a consumer acting on each batch, e.g. deleting its paths,
+        reads what the traversal emitted meanwhile, up to ``max_events``.
+        """
+        async with aclosing(self.events(tasks)) as events:
+            async for event in events:
+                yield [event, *await self._ready(size - 1)]
+
+    async def _ready(self, limit: int) -> list[Any]:
+        """The events already emitted, at most ``limit``, waiting for none.
+
+        The traversal's own event, its end or a failure, stops them: it is
+        held for `events` to read next.
+        """
+        ready: list[Any] = []
+        while len(ready) < limit and not self._events.empty():
             event = self._events.get_nowait()
-        return batch, event
+            if isinstance(event, (_End, _Failed)):
+                self._held = event
+                break
+            ready.append(event)
+        if ready:
+            async with self._state:
+                self._state.notify_all()  # Room for events more.
+        return ready
 
     def _start(self, tasks: Iterable[PathTask]) -> None:
         """Pend the tasks given to `events`, and start the scheduler: once."""
