@@ -438,12 +438,12 @@ class _TreeDeletion(_Deletion):
 
     async def delete(
         self,
-        primitive: Callable[[Entry], Awaitable[Any]],
+        func: Callable[[Entry], Awaitable[Any]],
         entry: Entry,
         *,
         directory: bool,
     ) -> Any:
-        """Delete a path by a primitive, as a `common.tree._write`: its outcome, or None if not sent.
+        """Delete a path by `func`, a primitive, as a `common.tree._write`: its outcome, or None if not sent.
 
         It holds a permit of the handler's ``operation_limit`` while it runs,
         and checks for cancelling once it has it: so none starts once the
@@ -459,7 +459,7 @@ class _TreeDeletion(_Deletion):
                 if self.op.cancelling():
                     return False
                 try:
-                    await primitive(entry)
+                    await func(entry)
                 except FileNotFoundError:
                     if directory:
                         raise
