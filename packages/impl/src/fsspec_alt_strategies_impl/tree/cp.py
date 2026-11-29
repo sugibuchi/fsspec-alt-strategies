@@ -281,22 +281,24 @@ def _transfers(
         narrowed = src.profile.recursive_ls_with_prefix is True
         # Each match takes all below it, maxdepth counted from it. A root's
         # entry is the plan's, else a directory's, its listing telling what it is.
-        tasks = [
-            _root(
-                engine,
-                plan.known.get(root) or {"name": root, "type": "directory"},
-                schedule,
-                src,
-                patterns=group,
-                maxdepth=maxdepth,
-                expand=True,
-                missing_raises=schedule.missing_raises,
-                ils_kwargs=ils_kwargs,
-                # Narrowed to what every match starts with, where the storage lists so.
-                prefix=_shared_start([s.literal for s in group]) if narrowed else None,
+        tasks: list[PathTask] = []
+        for root, group in roots:
+            # Narrowed to what every match starts with, where the storage lists so.
+            prefix = _shared_start([s.literal for s in group]) if narrowed else None
+            tasks.append(
+                _root(
+                    engine,
+                    plan.known.get(root) or {"name": root, "type": "directory"},
+                    schedule,
+                    src,
+                    patterns=group,
+                    maxdepth=maxdepth,
+                    expand=True,
+                    missing_raises=schedule.missing_raises,
+                    ils_kwargs=ils_kwargs,
+                    prefix=prefix,
+                )
             )
-            for root, group in roots
-        ]
         outcomes = _Pipeline(op, plan, transfer).outcomes(engine, tasks)
         try:
             async with aclosing(outcomes):

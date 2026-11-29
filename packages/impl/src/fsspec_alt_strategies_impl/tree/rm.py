@@ -237,22 +237,24 @@ def _flat_rm(
         deletion.tops = {root for root, _ in roots}
         narrowed = handler.profile.recursive_ls_with_prefix is True
         # Each match takes all below it, maxdepth counted from it.
-        tasks = [
-            TraverseSubtree(
-                engine,
-                {"name": root, "type": "directory"},
-                deletion,
-                handler,
-                patterns=group,
-                maxdepth=maxdepth,
-                expand=True,
-                missing_raises=single,
-                ils_kwargs=ils_kwargs,
-                # Narrowed to what every match starts with, where the storage lists so.
-                prefix=_shared_start([s.literal for s in group]) if narrowed else None,
+        tasks: list[PathTask] = []
+        for root, group in roots:
+            # Narrowed to what every match starts with, where the storage lists so.
+            prefix = _shared_start([s.literal for s in group]) if narrowed else None
+            tasks.append(
+                TraverseSubtree(
+                    engine,
+                    {"name": root, "type": "directory"},
+                    deletion,
+                    handler,
+                    patterns=group,
+                    maxdepth=maxdepth,
+                    expand=True,
+                    missing_raises=single,
+                    ils_kwargs=ils_kwargs,
+                    prefix=prefix,
+                )
             )
-            for root, group in roots
-        ]
         outcomes = deletion.outcomes(engine, tasks)
         async with aclosing(outcomes):
             async for event in outcomes:
