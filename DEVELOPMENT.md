@@ -14,6 +14,7 @@ ruff, mypy, pytest and coverage settings in `pyproject.toml`, CI, and the docs.
 | `.../wrapper.py`                                        | `known_implementations`: how known ones are wrapped      |
 | `packages/impl/src/fsspec_alt_strategies_impl/`         | The strategies, copied into projects                     |
 | `.../tree/`                                             | The handler class and its strategies                     |
+| `.../flat/`                                             | The strategies only for object stores, e.g. `_flat_rm`   |
 | `.../common/`                                           | What they share, e.g. `BaseFileSystem`, the listings     |
 | `.../files/`                                            | File objects, their async adapters, and transactions     |
 | `.../wrapper/`, `.../monitor.py`                        | Handlers wrapping fsspec filesystems, `monitored()`      |

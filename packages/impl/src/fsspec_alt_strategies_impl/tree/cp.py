@@ -42,11 +42,11 @@ from ..common.handler import FileTransfer, StoragePath
 from ..common.operation import Operation
 from ..common.paths import _check_maxdepth
 from ..common.patterns import _Search
+from ..common.rm import _check_found
 from ..common.strategy import _check_batch_size
 from ..common.transfer import _transfer_of
 from ..common.tree import TreeTraversal, _write
 from .glob import _search_roots, _shared_start
-from .rm import _check_found
 from .walk import _MAX_RUNNING
 
 if TYPE_CHECKING:

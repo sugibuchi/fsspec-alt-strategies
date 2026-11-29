@@ -162,8 +162,10 @@ code: read it before adding a strategy or a handler.
 
 ### Layout
 
-- The strategies are in `tree/`. What they share with the handlers, the filesystems and the router goes in
-  `common/`, a module per concern. What builds on them, `wrapper/` and `monitor.py`, sits at the package's root.
+- The strategies are in `tree/`, and those only for object stores in `flat/`, e.g. `flat/rm.py`. What they share with
+  the handlers, the filesystems and the router goes in
+  `common/`, a module per concern, e.g. `common/rm.py` for both rm strategies. What builds on them, `wrapper/`
+  and `monitor.py`, sits at the package's root.
 - The router, `RoutingFileSystem` on a `RoutingHandler`, sits at the root too, in `router.py`. It imports no strategy:
   each storage's handler runs its own.
 - `tree/` exports nothing public but its handler class, in `handler.py`.
@@ -222,7 +224,7 @@ code: read it before adding a strategy or a handler.
 - A recursive listing that breaks off fails its whole subtree. Nothing is listed again: a storage resumes its own
   listing, e.g. a page by its continuation token.
 - Those that only read build on `tree.find._read`, which handles the root as `_find` does.
-- rm has two strategies, in `tree/rm.py`. A handler chooses one by overriding `rm`:
+- rm has two strategies, `tree/rm.py`'s and `flat/rm.py`'s. A handler chooses one by overriding `rm`:
   - `_tree_rm`, for real directories, deletes in its map-reduce: each file as it is listed, and each directory in its
     `reduce`, after all below it. It lists by `VisitDirectory` alone, a directory per `ils`: the traversal gives the
     order and the parallelism;
@@ -231,7 +233,8 @@ code: read it before adding a strategy or a handler.
     `rm_batch_size`, in no order: a marker deleted while a key below it stayed leaves its directory implied.
 
   `FsspecFlatHandler` and `FlatView` choose `_flat_rm`. Never make `_tree_rm` batch, nor `_flat_rm` keep an order.
-- `_tree_rm`'s and `_flat_rm`'s actions share `tree.rm._Deletion`: the state counted, and the outcomes yielded.
+- `_tree_rm`'s and `_flat_rm`'s actions share `common.rm._Deletion`: the state counted, and `map_event`, what the
+  operation yields of each event.
 - cp and mv have two strategies each, as rm does, in `tree/cp.py` and `tree/mv.py`. The source's handler chooses
   them by overriding `cp` and `mv`: the destination may be any storage.
   - `_tree_cp` and `_tree_mv`, for real directories, act in their map-reduce, `tree.cp._TreeCopy`: a destination

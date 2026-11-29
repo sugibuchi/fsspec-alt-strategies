@@ -1,42 +1,36 @@
 # SPDX-FileCopyrightText: 2026 Tsuyoshi SUGIBUCHI
 # SPDX-License-Identifier: Apache-2.0
-"""Recursive deletes that walk the tree and delete while they walk: one for trees, one for keys.
+"""A recursive delete that walks the tree and deletes while it walks, for a storage whose directories are real.
 
-`_tree_rm` and `_flat_rm` are alternatives to fsspec's recursive ``_rm``.
-fsspec's lists the whole tree first, then deletes each path. Both delete as
-`common.tree`'s traversal lists:
-
-- `_tree_rm`, for a storage whose directories are real, deletes in the
-  traversal's map-reduce: each file as its directory's listing finds it, and
-  each directory in its reduce, once all below it is gone. The traversal's
-  order is the deletion's, and its parallelism too;
-- `_flat_rm`, for an object store, whose directories are the prefixes of its
-  keys, only lists in the traversal: it emits the keys, which the operation
-  deletes in batches of ``rm_batch_size``. No order needs keeping.
+`_tree_rm` is an alternative to fsspec's recursive ``_rm``. fsspec's lists the
+whole tree first, then deletes each path. `_tree_rm` deletes in
+`common.tree`'s traversal's map-reduce: each file as its directory's listing
+finds it, and each directory in its reduce, once all below it is gone. The
+traversal's order is the deletion's, and its parallelism too. `flat.rm`'s
+`_flat_rm` is the one for object stores.
 
 This module depends on `glob` and `walk`, and `glob`, `operation`, `paths`,
-`strategy` and `tree` of `common`.
+`rm` and `tree` of `common`.
 """
 
 from __future__ import annotations
 
 from contextlib import aclosing
-from dataclasses import replace
 from glob import has_magic
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from fsspec_alt_strategies.states import RmState
 
-from ..common.glob import PathAction, TraverseSubtree, VisitDirectory
+from ..common.glob import VisitDirectory
 from ..common.operation import Operation
 from ..common.paths import _check_maxdepth
-from ..common.strategy import _check_batch_size
-from ..common.tree import PathTask, TreeTraversal, _write
-from .glob import _search_roots, _shared_start
+from ..common.rm import _check_found, _Deletion
+from ..common.tree import TreeTraversal, _write
+from .glob import _search_roots
 from .walk import _MAX_RUNNING
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Sequence
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 
     from ..common.handler import Entry, StoragePath
     from .handler import TreeFileOperationHandler
@@ -150,183 +144,13 @@ def _tree_rm(
             )
             for root, group in roots
         ]
-        outcomes = deletion.outcomes(engine, tasks)
-        async with aclosing(outcomes):
-            async for event in outcomes:
-                yield deletion.outcome(event)
+        events = engine.events(tasks)
+        async with aclosing(events):
+            async for event in events:
+                yield deletion.map_event(event)
         _check_found(op, deletion.found, path)
 
     return Operation(run, RmState(directories_deleted=0))
-
-
-def _flat_rm(
-    handler: TreeFileOperationHandler,
-    path: StoragePath | Sequence[StoragePath],
-    *,
-    maxdepth: int | None = None,
-    ils_kwargs: dict[str, Any] | None = None,
-    max_running: int = _MAX_RUNNING,
-) -> Operation[str, RmState]:
-    """Delete a prefix and every key under it, on an object store, in batches.
-
-    It assumes a storage whose directories are the prefixes of its keys, as
-    the profile's ``implicit_directories=True`` declares: a directory goes
-    with its last key. So it deletes only keys, in no order. The tree is
-    listed by one ``ils_recursive`` per root, which the handler must
-    implement, whatever the profile's ``recursive_ls``. The traversal only lists, and emits each key found. The operation deletes
-    them as they come, by the handler's ``rm_files``, in batches of its
-    ``rm_batch_size``, as it is once open, one batch at a time.
-
-    A directory's marker, an entry with ``"marker"``, goes in the batches
-    with the keys, in no order either. So does each root, which may have one
-    whatever its listing says: none with ``maxdepth``, as what is deeper
-    stays. A marker deleted while a key below it stayed leaves its directory
-    there, as the key implies it: it is still yielded as deleted. Other
-    directories send nothing, and are not yielded.
-
-    It wins over fsspec's ``_rm`` on object stores deleting many keys by one
-    request, such as S3's DeleteObjects: the deletions start after the first
-    listing, not after the last. It also keeps going past a failure, and
-    reports each. On a storage whose directories are real it leaves them:
-    `_tree_rm` is correct there.
-
-    A batch is the keys emitted while the last was deleted, up to
-    ``rm_batch_size``: the traversal holds the larger of 16 and it unread.
-    A key its batch refused yields its error. A batch failing whole yields
-    one error.
-
-    Patterns, lists, ``maxdepth``, cancelling, closing, the errors raised and
-    those yielded are as `_tree_rm`'s, but a directory at ``maxdepth``'s
-    limit, which sends nothing unless it is a marker.
-
-    Requests: as `_tree_walk` lists, per root, then one ``rm_files`` per batch
-    of ``rm_batch_size`` keys and markers, by default one ``rm_file`` per key
-    and one ``rmdir`` per marker. A list lists a tree per root, as
-    `_tree_glob` does, narrowed to what its matches start with where the
-    profile declares ``recursive_ls_with_prefix``. ``rm_files`` takes its
-    own permits of the handler's ``operation_limit``.
-
-    The arguments are as `_tree_rm` takes them. The operation yields each
-    path deleted, or an error, and its state is an `RmState`. The call raises
-    ValueError if ``maxdepth`` is less than 1, and iterating it if the
-    handler's ``rm_batch_size`` is, read once it is open.
-    """
-    _check_maxdepth(maxdepth)
-
-    single = isinstance(path, str) and not has_magic(path)
-
-    async def run(op: Operation[str, RmState]) -> AsyncGenerator[str | Exception]:
-        await handler.open()
-        batch_size = handler.rm_batch_size
-        _check_batch_size(batch_size, "rm_batch_size")
-        engine = TreeTraversal(
-            max_running=max_running,
-            # Enough to fill a batch.
-            max_events=max(16, batch_size),
-            split=handler.segments,
-        )
-        op._on_cancel = engine.cancel
-        roots = _search_roots(handler, path, maxdepth=maxdepth)
-        deletion = _FlatDeletion(
-            engine._emit_event,
-            op,
-            handler,
-            {root for root, _ in roots},
-            batch_size,
-            emptied=maxdepth is None,
-        )
-        use_prefix = handler.profile.recursive_ls_with_prefix is True
-        # Each match takes all below it, maxdepth counted from it.
-        tasks: list[PathTask] = []
-        for root, group in roots:
-            # Narrowed to what every match starts with, where the storage lists so.
-            prefix = _shared_start([s.literal for s in group]) if use_prefix else None
-            tasks.append(
-                TraverseSubtree(
-                    engine,
-                    {"name": root, "type": "directory"},
-                    deletion,
-                    handler,
-                    patterns=group,
-                    maxdepth=maxdepth,
-                    expand=True,
-                    missing_raises=single,
-                    ils_kwargs=ils_kwargs,
-                    prefix=prefix,
-                )
-            )
-        outcomes = deletion.outcomes(engine, tasks)
-        async with aclosing(outcomes):
-            async for event in outcomes:
-                yield deletion.outcome(event)
-        _check_found(op, deletion.found, path)
-
-    return Operation(run, RmState(directories_deleted=0))
-
-
-def _check_found(op: Operation[Any, Any], found: bool, path: Any) -> None:
-    """Raise FileNotFoundError if nothing matched was found, as fsspec does, unless an error may have hidden it."""
-    if not found and not op.state.errors and not op.cancelling():
-        raise FileNotFoundError(path)
-
-
-class _Deletion(PathAction):
-    """What both deletions share: the operation's state, and the outcomes it yields.
-
-    A matched path is deleted, with all below it, and one only on the way to
-    the matches is kept. `outcomes` runs the traversal, and gives what each
-    deletion did: ``("deleted", path, is_directory)`` or ``(entry, error)``.
-    """
-
-    def __init__(
-        self,
-        emit_event: Any,
-        op: Operation[str, RmState],
-        handler: TreeFileOperationHandler,
-        roots: set[str],
-    ) -> None:
-        super().__init__(emit_event)
-        self.op = op
-        self.handler = handler
-        # The trees' roots, made from the paths given, not listed: their
-        # entries prove nothing exists. A root missing is the task's to tell,
-        # by its own missing_raises.
-        self.roots = roots
-        # Whether any path matched was found: none raises, as with fsspec's rm.
-        self.found = False
-
-    def outcomes(
-        self, engine: TreeTraversal, tasks: Iterable[PathTask]
-    ) -> AsyncGenerator[Any]:
-        """Run the traversal: the deletions' outcomes, and the events it passes on, e.g. a listing's error."""
-        raise NotImplementedError
-
-    def outcome(self, event: Any) -> str | Exception:
-        """What the operation yields of an outcome."""
-        op = self.op
-        state = op.state
-        if event[0] == "deleted":
-            op.state = replace(state, current=event[1])  # Counted as done: see counted.
-            return cast("str", event[1])
-        entry, error = event
-        op.state = replace(
-            state, current=self.handler.trim(entry["name"]), errors=state.errors + 1
-        )
-        return cast("Exception", error)
-
-    def count_found(self, count: int) -> None:
-        """Count files found in the state."""
-        state = self.op.state
-        self.op.state = replace(state, files_found=state.files_found + count)
-
-    def counted(self, *, files: int = 0, directories: int = 0) -> None:
-        """Count paths deleted in the state, as they are: whether yielded or not, e.g. once closed."""
-        state = self.op.state
-        self.op.state = replace(
-            state,
-            files_deleted=state.files_deleted + files,
-            directories_deleted=(state.directories_deleted or 0) + directories,
-        )
 
 
 class _TreeDeletion(_Deletion):
@@ -336,6 +160,8 @@ class _TreeDeletion(_Deletion):
     directory's value is whether all below it is gone: False keeps it, and
     each above it.
     """
+
+    handler: TreeFileOperationHandler
 
     def __init__(
         self,
@@ -349,11 +175,6 @@ class _TreeDeletion(_Deletion):
         super().__init__(emit_event, op, handler, roots)
         # Each directory deleted whole by one rm_tree, unlisted: so only roots are.
         self.use_rm_tree = use_rm_tree
-
-    def outcomes(
-        self, engine: TreeTraversal, tasks: Iterable[PathTask]
-    ) -> AsyncGenerator[Any]:
-        return engine.events(tasks)
 
     def descends(self, entry: Entry, value: Any) -> bool:
         return not (self.use_rm_tree and value)
@@ -445,107 +266,3 @@ class _TreeDeletion(_Deletion):
             self.found = True  # It was there.
             await self._emit_event(outcome)
         return outcome is not None and (not outcome or outcome[0] == "deleted")
-
-
-class _FlatDeletion(_Deletion):
-    """`_flat_rm`'s map-reduce, which only plans, and `outcomes`, which deletes.
-
-    A file's `reduce` emits its entry. So does a directory's where it has a
-    marker, or is a root emptied, with ``"marker"``, as it has an object to
-    delete. The events are only these: each root is one `TraverseSubtree`,
-    whose listing's error is raised, never emitted. `outcomes` deletes them
-    by ``rm_files``, a batch of ``rm_batch_size`` at a time, in no order. Each path deleted is an outcome ``("deleted", path,
-    is_directory)``, and each error ``(entry, error)``.
-    """
-
-    def __init__(
-        self,
-        emit_event: Any,
-        op: Operation[str, RmState],
-        handler: TreeFileOperationHandler,
-        roots: set[str],
-        batch_size: int,
-        *,
-        emptied: bool,
-    ) -> None:
-        super().__init__(emit_event, op, handler, roots)
-        self.batch_size = batch_size
-        # Whether the roots are emptied: each may then have a marker, which its
-        # entry, made from the path given, cannot tell. Not with maxdepth, as
-        # what is deeper stays. Below a root, a listing tells each marker.
-        self.emptied = emptied
-
-    async def outcomes(
-        self, engine: TreeTraversal, tasks: Iterable[PathTask]
-    ) -> AsyncGenerator[Any]:
-        """The outcomes of the keys and markers the traversal emits, deleted a batch at a time.
-
-        A batch is what the traversal emitted while the last was deleted, at
-        most ``rm_batch_size``: one ``rm_files`` each.
-        """
-        batches = engine.event_batches(tasks, self.batch_size)
-        async with aclosing(batches):
-            async for keys in batches:
-                if self.op.cancelling():
-                    continue  # Nothing new sent: the traversal ends.
-                for outcome in await self.delete_batch(keys):
-                    yield outcome
-
-    async def map(self, entry: Entry, match: bool, parent_value: Any) -> Any:
-        return match  # Deleted, with all below it: else only on the way.
-
-    async def reduce(
-        self, entry: Entry, match: bool, value: Any, values: AsyncGenerator[Any]
-    ) -> Any:
-        if not match:
-            async for _ in values:
-                pass
-            return None  # Only on the way to the matches: kept.
-        if entry["type"] != "directory":
-            self.count_found(1)
-            self.found = True
-            await self._emit_event(self.trimmed(entry))
-            return True
-        async for _ in values:
-            pass
-        # An object store's directory exists by its keys, or its marker: one
-        # listed, unlike a root, which is the path given.
-        name = entry["name"].rstrip("/")
-        root = name in self.roots
-        self.found |= bool(entry.get("marker")) or not root
-        if entry.get("marker") or (root and self.emptied):
-            await self._emit_event(self.trimmed({**entry, "marker": True}))
-        return True
-
-    def trimmed(self, entry: Entry) -> Entry:
-        """An entry to delete, its name as ``rm_files`` takes it."""
-        return {**entry, "name": self.handler.trim(entry["name"])}
-
-    async def delete_batch(self, entries: list[Entry]) -> list[Any]:
-        """A batch's outcomes, by the handler's ``rm_files``: an error raised fails it whole.
-
-        Its entries are as the listing gave them, never their names alone:
-        two files listed under one name, e.g. on Google Drive, are two. A
-        marker's is a directory's: it is yielded and counted as one.
-        """
-        markers = {e["name"] for e in entries if e.get("marker")}
-
-        async def delete() -> list[Any]:
-            async with self.handler.rm_files(entries) as operation:
-                outcomes = [outcome async for outcome in operation]
-            # Counted as done, whether yielded or not, e.g. once closed.
-            deleted = [o for o in outcomes if not isinstance(o, Exception)]
-            directories = sum(o in markers for o in deleted)
-            self.counted(files=len(deleted) - directories, directories=directories)
-            return outcomes
-
-        try:
-            outcomes = await _write(delete())
-        except Exception as error:
-            return [(entries[0], error)]
-        deleted = {o for o in outcomes if not isinstance(o, Exception)}
-        undone = [e for e in entries if e["name"] not in deleted] or entries
-        return [
-            (undone[0], o) if isinstance(o, Exception) else ("deleted", o, o in markers)
-            for o in outcomes
-        ]
