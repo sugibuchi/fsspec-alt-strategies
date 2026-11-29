@@ -469,9 +469,6 @@ class _TreeCopy(_Copy):
         # A file, refused, or gone whole: not listed.
         return isinstance(value, _Dir)
 
-    async def failed(self, entry: Entry) -> Any:
-        return False  # Kept, with all in it.
-
     async def reduce(
         self, entry: Entry, match: bool, value: Any, values: AsyncGenerator[Any]
     ) -> Any:

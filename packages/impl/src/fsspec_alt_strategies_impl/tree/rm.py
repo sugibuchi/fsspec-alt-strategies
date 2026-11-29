@@ -182,9 +182,6 @@ class _TreeDeletion(_Deletion):
     async def map(self, entry: Entry, match: bool, parent_value: Any) -> Any:
         return match  # Deleted, with all below it: else only on the way.
 
-    async def failed(self, entry: Entry) -> Any:
-        return False  # Kept, with all in it.
-
     async def reduce(
         self, entry: Entry, match: bool, value: Any, values: AsyncGenerator[Any]
     ) -> Any:
