@@ -665,7 +665,7 @@ class _Schedule(PathAction):
         # The one path given, missing, raises, as fsspec's copy raises.
         self.missing_raises = missing_raises
         # The directories matched first: each may have a marker of its own.
-        self.top_matches: set[_Key] = set()
+        self.root_matches: set[_Key] = set()
         # The names gone into each source directory: a second of one name, as
         # Google Drive lists, would go where the first went.
         self.names: dict[_Key, set[str]] = {}
@@ -729,7 +729,7 @@ class _Schedule(PathAction):
             if entry["type"] != "directory":
                 return name, target, "top"
         if self.plan.maxdepth is None:
-            self.top_matches.add(self.key(name))
+            self.root_matches.add(self.key(name))
         if self.whole:
             goes = await self.goes_whole(target)
             if isinstance(goes, Exception):
@@ -849,7 +849,7 @@ class _Schedule(PathAction):
         request = (
             not self.plan.implicit_directories
             or bool(entry.get("marker"))
-            or (self.plan.maxdepth is None and self.key(name) in self.top_matches)
+            or (self.plan.maxdepth is None and self.key(name) in self.root_matches)
         )
         return {
             "op": "rm_src_dir",

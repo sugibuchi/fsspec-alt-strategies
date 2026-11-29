@@ -479,7 +479,7 @@ class _FlatDeletion(_Deletion):
         # deeper stays.
         self.emptied = emptied
         # The directories matched first: each may have a marker of its own.
-        self.top_matches: set[_Key] = set()
+        self.root_matches: set[_Key] = set()
 
     def key(self, name: str) -> _Key:
         """A path's key, by the handler's segments: never verified, as a listing gave it."""
@@ -503,7 +503,7 @@ class _FlatDeletion(_Deletion):
 
     async def map(self, entry: Entry, match: bool, parent_value: Any) -> Any:
         if match and not parent_value and self.emptied:
-            self.top_matches.add(self.key(entry["name"]))
+            self.root_matches.add(self.key(entry["name"]))
         return match  # Deleted, with all below it: else only on the way.
 
     async def reduce(
@@ -524,7 +524,7 @@ class _FlatDeletion(_Deletion):
         # listed, unlike a root, which is the path given.
         name = entry["name"].rstrip("/")
         self.found |= bool(entry.get("marker")) or name not in self.roots
-        if entry.get("marker") or self.key(entry["name"]) in self.top_matches:
+        if entry.get("marker") or self.key(entry["name"]) in self.root_matches:
             await self._emit_event(self.trimmed({**entry, "marker": True}))
         return True
 
