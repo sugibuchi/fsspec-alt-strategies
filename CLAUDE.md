@@ -229,7 +229,10 @@ code: read it before adding a strategy or a handler.
 
   `FsspecFlatHandler` and `FlatView` choose `_flat_rm`. Never make `_tree_rm` batch, nor `_flat_rm` keep an order.
 - `cp` and `mv` each have a `PathAction` of their own, which only plans. Their operation consumes its events in
-  batches, by `tree.rm._consumed`. The traversal holds at least a batch of events unread.
+  batches, by `tree.cp._Pipeline.outcomes`, as `_flat_rm`'s by `_FlatDeletion.outcomes`. The traversal holds at least
+  a batch of events unread.
+- `_tree_rm`'s and `_flat_rm`'s actions share `tree.rm._Deletion`: the state counted, each path's deletion, and the
+  outcomes yielded.
 - cp and mv schedule, then run, in `tree/cp.py`:
   - `_Plan` reads the profile and where the paths given go, before the traversal starts;
   - `_Schedule`, the `PathAction`, emits operations as dicts, e.g. `{"op": "mkdir_dst", ...}` or `{"op": "cp_file",

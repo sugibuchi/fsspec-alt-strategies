@@ -146,10 +146,10 @@ def _tree_rm(
             ils_kwargs,
             missing_raises=single,
         )
-        events = engine.events(tasks)
-        async with aclosing(events):
-            async for event in events:
-                yield _outcome(op, handler, event)
+        outcomes = deletion.outcomes(engine, tasks)
+        async with aclosing(outcomes):
+            async for event in outcomes:
+                yield deletion.outcome(event)
         _check_found(op, deletion.found, path)
 
     return Operation(run, RmState(directories_deleted=0))
@@ -241,10 +241,10 @@ def _flat_rm(
             # Narrowed to what every match starts with, where the storage lists so.
             narrowed=handler.profile.recursive_ls_with_prefix is True,
         )
-        outcomes = _consumed(engine, tasks, deletion.consume)
+        outcomes = deletion.outcomes(engine, tasks)
         async with aclosing(outcomes):
             async for event in outcomes:
-                yield _outcome(op, handler, event)
+                yield deletion.outcome(event)
         _check_found(op, deletion.found, path)
 
     return Operation(run, RmState(directories_deleted=0))
@@ -306,99 +306,113 @@ def _check_found(op: Operation[Any, Any], found: bool, path: Any) -> None:
         raise FileNotFoundError(path)
 
 
-def _found(op: Operation[str, RmState], count: int) -> None:
-    """Count files found in the state."""
-    op.state = replace(op.state, files_found=op.state.files_found + count)
-
-
-def _counted(
-    op: Operation[str, RmState], *, files: int = 0, directories: int = 0
-) -> None:
-    """Count paths deleted in the state, as they are: whether yielded or not, e.g. once closed."""
-    state = op.state
-    op.state = replace(
-        state,
-        files_deleted=state.files_deleted + files,
-        directories_deleted=(state.directories_deleted or 0) + directories,
-    )
-
-
-def _outcome(
-    op: Operation[str, RmState], handler: TreeFileOperationHandler, event: Any
-) -> str | Exception:
-    """What the operation yields of an outcome, ``("deleted", path, is_directory)`` or ``(entry, error)``."""
-    state = op.state
-    if event[0] == "deleted":
-        op.state = replace(state, current=event[1])  # Counted as done: see _counted.
-        return cast("str", event[1])
-    entry, error = event
-    op.state = replace(
-        state, current=handler.trim(entry["name"]), errors=state.errors + 1
-    )
-    return cast("Exception", error)
-
-
-async def _delete(
-    op: Operation[str, RmState],
-    handler: TreeFileOperationHandler,
-    primitive: Callable[[Entry], Awaitable[Any]],
-    entry: Entry,
-    *,
-    directory: bool,
-) -> Any:
-    """Delete a path by a primitive, as a `common.tree._write`: its outcome, or None if not sent.
-
-    It holds a permit of the handler's ``operation_limit`` while it runs,
-    and checks for cancelling once it has it: so none starts once the
-    operation is cancelled. A file found already gone is deleted. A directory
-    found already gone, which then was none, e.g. an object store's, is
-    ``()``: it is not yielded.
-    """
-    entry = {**entry, "name": handler.trim(entry["name"])}
-
-    async def send() -> bool:
-        async with handler.operation_limit:
-            if op.cancelling():
-                return False
-            try:
-                await primitive(entry)
-            except FileNotFoundError:
-                if directory:
-                    raise
-            _counted(op, files=not directory, directories=directory)
-            return True
-
-    try:
-        sent = await _write(send())
-    except FileNotFoundError:
-        return ()
-    except Exception as error:
-        return (entry, error)
-    return ("deleted", entry["name"], directory) if sent else None
-
-
-async def _consumed(
-    engine: TreeTraversal,
-    tasks: list[PathTask],
-    consume: Callable[[list[Any]], Awaitable[list[Any]]],
-) -> AsyncGenerator[Any]:
-    """Run a traversal planning writes, and ``consume`` each batch of its events: the outcomes.
-
-    A batch is what the traversal emitted while the last was consumed, at
-    most ``max_events``: so the traversal runs ahead by one batch, no more.
-    """
-    batches = engine.event_batches(tasks, engine.max_events)
-    async with aclosing(batches):
-        async for events in batches:
-            for outcome in await consume(events):
-                yield outcome
-
-
 _Key = tuple[str, ...]
 """A path by its segments, as the handler's ``segments`` gives them: its parent's is one shorter."""
 
 
-class _TreeDeletion(PathAction):
+class _Deletion(PathAction):
+    """What both deletions share: the operation's state, each path's deletion, and the outcomes it yields.
+
+    A matched path is deleted, with all below it, and one only on the way to
+    the matches is kept. `outcomes` runs the traversal, and gives what each
+    deletion did: ``("deleted", path, is_directory)`` or ``(entry, error)``.
+    """
+
+    def __init__(
+        self,
+        emit_event: Any,
+        op: Operation[str, RmState],
+        handler: TreeFileOperationHandler,
+        *,
+        missing_raises: bool,
+    ) -> None:
+        super().__init__(emit_event)
+        self.op = op
+        self.handler = handler
+        # The one path given, missing, raises, as fsspec's rm raises.
+        self.missing_raises = missing_raises
+        # Whether any path matched was found: none raises, as with fsspec's rm.
+        self.found = False
+
+    async def map(self, entry: Entry, match: bool, parent_value: Any) -> Any:
+        return match  # Deleted, with all below it: else only on the way.
+
+    async def failed(self, entry: Entry) -> Any:
+        return False  # Kept, with all in it.
+
+    def outcomes(
+        self, engine: TreeTraversal, tasks: list[PathTask]
+    ) -> AsyncGenerator[Any]:
+        """Run the traversal: the deletions' outcomes, and the events it passes on, e.g. a listing's error."""
+        raise NotImplementedError
+
+    def outcome(self, event: Any) -> str | Exception:
+        """What the operation yields of an outcome."""
+        op = self.op
+        state = op.state
+        if event[0] == "deleted":
+            op.state = replace(state, current=event[1])  # Counted as done: see counted.
+            return cast("str", event[1])
+        entry, error = event
+        op.state = replace(
+            state, current=self.handler.trim(entry["name"]), errors=state.errors + 1
+        )
+        return cast("Exception", error)
+
+    def count_found(self, count: int) -> None:
+        """Count files found in the state."""
+        state = self.op.state
+        self.op.state = replace(state, files_found=state.files_found + count)
+
+    def counted(self, *, files: int = 0, directories: int = 0) -> None:
+        """Count paths deleted in the state, as they are: whether yielded or not, e.g. once closed."""
+        state = self.op.state
+        self.op.state = replace(
+            state,
+            files_deleted=state.files_deleted + files,
+            directories_deleted=(state.directories_deleted or 0) + directories,
+        )
+
+    async def delete(
+        self,
+        primitive: Callable[[Entry], Awaitable[Any]],
+        entry: Entry,
+        *,
+        directory: bool,
+    ) -> Any:
+        """Delete a path by a primitive, as a `common.tree._write`: its outcome, or None if not sent.
+
+        It holds a permit of the handler's ``operation_limit`` while it runs,
+        and checks for cancelling once it has it: so none starts once the
+        operation is cancelled. A file found already gone is deleted. A
+        directory found already gone, which then was none, e.g. an object
+        store's, is ``()``: it is not yielded.
+        """
+        handler = self.handler
+        entry = {**entry, "name": handler.trim(entry["name"])}
+
+        async def send() -> bool:
+            async with handler.operation_limit:
+                if self.op.cancelling():
+                    return False
+                try:
+                    await primitive(entry)
+                except FileNotFoundError:
+                    if directory:
+                        raise
+                self.counted(files=not directory, directories=directory)
+                return True
+
+        try:
+            sent = await _write(send())
+        except FileNotFoundError:
+            return ()
+        except Exception as error:
+            return (entry, error)
+        return ("deleted", entry["name"], directory) if sent else None
+
+
+class _TreeDeletion(_Deletion):
     """`_tree_rm`'s map-reduce, which deletes: each file in its reduce, and each directory after all below it.
 
     Each outcome is emitted as the traversal's event as its request ends. A
@@ -415,21 +429,17 @@ class _TreeDeletion(PathAction):
         use_rm_tree: bool,
         missing_raises: bool,
     ) -> None:
-        super().__init__(emit_event)
-        self.op = op
-        self.handler = handler
-        # Whether any path matched was found: none raises, as with fsspec's rm.
-        self.found = False
+        super().__init__(emit_event, op, handler, missing_raises=missing_raises)
         # Each directory deleted whole by one rm_tree, unlisted: so only roots are.
         self.use_rm_tree = use_rm_tree
-        # The one path given, missing, raises, as the walk would find it.
-        self.missing_raises = missing_raises
+
+    def outcomes(
+        self, engine: TreeTraversal, tasks: list[PathTask]
+    ) -> AsyncGenerator[Any]:
+        return engine.events(tasks)
 
     def descends(self, entry: Entry, value: Any) -> bool:
         return not (self.use_rm_tree and value)
-
-    async def map(self, entry: Entry, match: bool, parent_value: Any) -> Any:
-        return match  # Deleted, with all below it: else only on the way.
 
     async def reduce(
         self, entry: Entry, match: bool, value: Any, values: AsyncGenerator[Any]
@@ -439,7 +449,7 @@ class _TreeDeletion(PathAction):
                 pass
             return None  # Only on the way to the matches: kept.
         if entry["type"] != "directory":
-            _found(self.op, 1)
+            self.count_found(1)
             return await self.emitted(await self.delete_file(entry))
         if self.use_rm_tree:
             return await self.delete_tree(entry)
@@ -448,23 +458,17 @@ class _TreeDeletion(PathAction):
             gone &= below is True
         if not gone:
             return False  # Kept, with what stayed in it.
-        rmdir = self.handler.rmdir
         return await self.emitted(
-            await _delete(self.op, self.handler, rmdir, entry, directory=True)
+            await self.delete(self.handler.rmdir, entry, directory=True)
         )
-
-    async def failed(self, entry: Entry) -> Any:
-        return False  # Kept, with all in it.
 
     async def delete_file(self, entry: Entry) -> Any:
         """Delete a file by ``rm_file``: its outcome, as `_delete` gives it."""
-        rm_file = self.handler.rm_file
-        return await _delete(self.op, self.handler, rm_file, entry, directory=False)
+        return await self.delete(self.handler.rm_file, entry, directory=False)
 
     async def delete_tree(self, entry: Entry) -> bool:
         """Delete a directory whole, by one ``rm_tree``: whether it is gone."""
-        rm_tree = self.handler.rm_tree
-        outcome = await _delete(self.op, self.handler, rm_tree, entry, directory=True)
+        outcome = await self.delete(self.handler.rm_tree, entry, directory=True)
         if outcome == () and self.missing_raises:
             raise FileNotFoundError(self.handler.trim(entry["name"]))
         return await self.emitted(outcome)
@@ -477,7 +481,7 @@ class _TreeDeletion(PathAction):
         return outcome is not None and (not outcome or outcome[0] == "deleted")
 
 
-class _FlatDeletion(PathAction):
+class _FlatDeletion(_Deletion):
     """`_flat_rm`'s map-reduce, which only plans, and `consume`, which deletes.
 
     A file's `reduce` emits ``("file", entry)``. A directory's emits
@@ -500,11 +504,8 @@ class _FlatDeletion(PathAction):
         emptied: bool,
         missing_raises: bool,
     ) -> None:
-        super().__init__(emit_event)
-        self.op = op
-        self.handler = handler
+        super().__init__(emit_event, op, handler, missing_raises=missing_raises)
         self.batch_size = batch_size
-        self.missing_raises = missing_raises
         # Whether the directories matched first are emptied: each may then have
         # a marker whatever its entry says. Not with maxdepth, as what is
         # deeper stays.
@@ -512,14 +513,26 @@ class _FlatDeletion(PathAction):
         self.roots: set[_Key] = set()
         # The trees' roots, made from the paths given, not listed.
         self.tops: set[str] = set()
-        # Whether any path matched was found: none raises, as with fsspec's rm.
-        self.found = False
         # The directories holding a file that stayed, each above it too.
         self.kept: set[_Key] = set()
 
     def key(self, name: str) -> _Key:
         """A path's key, by the handler's segments: never verified, as a listing gave it."""
         return tuple(self.handler.segments(name))
+
+    async def outcomes(
+        self, engine: TreeTraversal, tasks: list[PathTask]
+    ) -> AsyncGenerator[Any]:
+        """The outcomes of each batch of the traversal's events, as `consume` deletes it.
+
+        A batch is what the traversal emitted while the last was consumed, at
+        most ``max_events``: so the traversal runs ahead by one batch, no more.
+        """
+        batches = engine.event_batches(tasks, engine.max_events)
+        async with aclosing(batches):
+            async for events in batches:
+                for outcome in await self.consume(events):
+                    yield outcome
 
     async def map(self, entry: Entry, match: bool, parent_value: Any) -> Any:
         if match and not parent_value and self.emptied:
@@ -534,7 +547,7 @@ class _FlatDeletion(PathAction):
                 pass
             return None  # Only on the way to the matches: kept.
         if entry["type"] != "directory":
-            _found(self.op, 1)
+            self.count_found(1)
             self.found = True
             await self._emit_event(("file", entry))
             return True
@@ -550,9 +563,6 @@ class _FlatDeletion(PathAction):
         if entry.get("marker") or self.key(entry["name"]) in self.roots:
             await self._emit_event(("dir", entry))
         return True
-
-    async def failed(self, entry: Entry) -> Any:
-        return False  # Kept, with all in it.
 
     async def consume(self, events: list[Any]) -> list[Any]:
         """Delete what a round of events plans: their outcomes, after the events passed on, e.g. a listing's error."""
@@ -579,7 +589,7 @@ class _FlatDeletion(PathAction):
         rmdir = self.handler.rmdir
         outcomes = await asyncio.gather(
             *(
-                _delete(self.op, self.handler, rmdir, d, directory=True)
+                self.delete(rmdir, d, directory=True)
                 for d in directories
                 if self.key(d["name"]) not in self.kept
             )
@@ -599,7 +609,7 @@ class _FlatDeletion(PathAction):
             async with self.handler.rm_files(entries) as operation:
                 outcomes = [outcome async for outcome in operation]
             # Counted as done, whether yielded or not, e.g. once closed.
-            _counted(self.op, files=sum(not isinstance(o, Exception) for o in outcomes))
+            self.counted(files=sum(not isinstance(o, Exception) for o in outcomes))
             return outcomes
 
         try:

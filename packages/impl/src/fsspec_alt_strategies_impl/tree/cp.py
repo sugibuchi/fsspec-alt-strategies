@@ -44,7 +44,7 @@ from ..common.patterns import _Search
 from ..common.strategy import _check_batch_size
 from ..common.transfer import _transfer_of
 from ..common.tree import TreeTraversal, _write
-from .rm import _check_found, _consumed, _Key, _match_tasks
+from .rm import _check_found, _Key, _match_tasks
 from .walk import _MAX_RUNNING
 
 if TYPE_CHECKING:
@@ -52,6 +52,7 @@ if TYPE_CHECKING:
 
     from ..common.handler import Entry, StorageHandler
     from ..common.transfer import _Transfer
+    from ..common.tree import PathTask
     from .handler import TreeFileOperationHandler
 
 __all__: list[str] = []
@@ -286,7 +287,7 @@ def _transfers(
             narrowed=src.profile.recursive_ls_with_prefix is True,
             known=plan.known,
         )
-        outcomes = _consumed(engine, tasks, _Pipeline(op, plan, transfer).consume)
+        outcomes = _Pipeline(op, plan, transfer).outcomes(engine, tasks)
         try:
             async with aclosing(outcomes):
                 async for outcome in outcomes:
@@ -955,6 +956,20 @@ class _Pipeline:
             _RemoveFiles(self),
             _RemoveDirs(self),
         ]
+
+    async def outcomes(
+        self, engine: TreeTraversal, tasks: list[PathTask]
+    ) -> AsyncGenerator[Any]:
+        """Run the traversal planning the operations, and `consume` each batch of its events: the outcomes.
+
+        A batch is what the traversal emitted while the last was consumed, at
+        most ``max_events``: so the traversal runs ahead by one batch, no more.
+        """
+        batches = engine.event_batches(tasks, engine.max_events)
+        async with aclosing(batches):
+            async for events in batches:
+                for outcome in await self.consume(events):
+                    yield outcome
 
     async def consume(self, events: list[dict[str, Any]]) -> list[Any]:
         """Run a batch of operations through the stages: their outcomes."""
