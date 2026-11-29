@@ -228,6 +228,8 @@ async def test_cancel_sends_no_new_batch() -> None:
     assert op.cancelled()
     # The batches sent before the stop went; the rest of data is kept.
     assert any(p.startswith("data/") for p in fs._file_data)
+    # The listing ends too, its pages not read to the end: their keys stay.
+    assert fs.stats.calls["list"] < len(_FILES)
 
 
 async def test_batch_size_must_be_positive(flat_fs: SimulatedFileSystem) -> None:

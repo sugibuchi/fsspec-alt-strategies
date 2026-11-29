@@ -140,7 +140,9 @@ def _flat_rm(
         async with aclosing(batches):
             async for keys in batches:
                 if op.cancelling():
-                    continue  # Nothing new sent: the traversal ends.
+                    # Nothing new sent, and nothing is in flight: the listing,
+                    # whose keys would all be left, ends at once.
+                    break
                 for event in await deletion.delete_batch(keys):
                     yield deletion.map_event(event)
         _check_found(op, deletion.found, path)
