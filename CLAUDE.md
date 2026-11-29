@@ -245,8 +245,9 @@ code: read it before adding a strategy or a handler.
     alone. Its operation reads the events in rounds: the directories made, the keys copied in batches by
     `cp_files` or `mv_files`, then a move's sources and directories cleaned up in batches.
 
-  Each writes its own map-reduce. They share only `common/cp.py`'s tools: `_start`, placing the paths into a
-  `_Placement` and reading the profile into `_Rules`, and the requests. `FsspecFlatHandler` and `FlatView` choose
+  Each writes its own map-reduce. They share `common/cp.py`'s `_Copy`, as rm's share `_Deletion`: the state
+  counted, the destination directories, and `map_event`. Its tools are shared too: `_start`, placing the paths into
+  a `_Placement` and reading the profile into `_Rules`, and the requests. `FsspecFlatHandler` and `FlatView` choose
   the flat ones. Never make `_tree_cp` batch.
 - `_flat_mv` within a storage declaring `renames_files=False` copies its keys in batches, then deletes their sources in
   batches of `rm_batch_size`. Elsewhere, each file moves by `mv_file`, or by `mv_files` in batches.

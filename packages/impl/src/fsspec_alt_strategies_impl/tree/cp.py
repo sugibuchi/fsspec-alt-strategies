@@ -23,10 +23,10 @@ from typing import TYPE_CHECKING, Any
 from fsspec_alt_strategies.states import CpState, MvState
 
 from ..common.cp import (
-    _count,
+    _Copy,
+    _Dir,
     _into_itself,
     _IntoItself,
-    _map_event,
     _parent,
     _rm_request,
     _rmdir,
@@ -35,8 +35,7 @@ from ..common.cp import (
     _top,
     _unlisted,
 )
-from ..common.glob import PathOperation, VisitDirectory
-from ..common.handler import StoragePath
+from ..common.glob import VisitDirectory
 from ..common.operation import Operation
 from ..common.paths import _check_maxdepth
 from ..common.rm import _check_found
@@ -47,8 +46,7 @@ from .walk import _MAX_RUNNING
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Coroutine, Sequence
 
-    from ..common.cp import _Placement, _Rules
-    from ..common.handler import Entry, StorageHandler
+    from ..common.handler import Entry, StorageHandler, StoragePath
     from ..common.transfer import _Transfer
     from .handler import TreeFileOperationHandler
 
@@ -279,7 +277,7 @@ def _tree_copies(
         try:
             async with aclosing(events):
                 async for event in events:
-                    yield _map_event(op, src, event)
+                    yield copy.map_event(event)
         except ExceptionGroup as group:
             if (refused := _into_itself(group)) is None:
                 raise
@@ -289,27 +287,7 @@ def _tree_copies(
     return Operation(run, state)
 
 
-class _Dir:
-    """A destination directory: the ``map`` value of the source directory filling it.
-
-    ``made`` is True once made or known to exist, None once failing to be,
-    and False before. ``way`` is whether its source is only on the way to the
-    matches.
-    """
-
-    __slots__ = ("entry", "made", "source", "target", "way")
-
-    def __init__(
-        self, source: str, target: StoragePath, *, made: bool, way: bool
-    ) -> None:
-        self.source = source  # Named by its error.
-        self.target = target
-        self.made: bool | None = made
-        self.entry: Entry | None = None
-        self.way = way
-
-
-class _TreeCopy(PathOperation):
+class _TreeCopy(_Copy):
     """`_tree_cp`'s and `_tree_mv`'s map-reduce, which acts.
 
     ``map`` places each path: a match by the `_Placement`, a path below one
@@ -322,53 +300,7 @@ class _TreeCopy(PathOperation):
     event as its request ends.
     """
 
-    def __init__(
-        self,
-        emit_event: Any,
-        op: Operation[Any, Any],
-        src: TreeFileOperationHandler,
-        dst: StorageHandler,
-        transfer: _Transfer,
-        placement: _Placement,
-        rules: _Rules,
-        roots: set[str],
-        *,
-        move: bool,
-        same_storage: bool,
-        maxdepth: int | None,
-        whole: bool,
-    ) -> None:
-        super().__init__(emit_event, op, src)
-        self.src = src  # The handler, its requests' limit's: typed as the source.
-        self.dst = dst
-        self.transfer = transfer
-        self.placement = placement
-        self.rules = rules
-        # The trees' roots, made from the paths given, not listed.
-        self.roots = roots
-        self.move = move
-        self.same_storage = same_storage
-        self.maxdepth = maxdepth
-        self.whole = whole
-        if rules.whole:
-            _count(op, **{"roots_renamed" if move else "roots_copied": 0})
-        # Whether any path matched was found: none raises, as with fsspec's copy.
-        self.found = False
-        # path2's destination directory, which a list's paths all go in.
-        self.base: _Dir | None = None
-
-    def directory(self, source: str, target: StoragePath, *, way: bool = False) -> _Dir:
-        """A destination directory, made if known to exist: path2's is one."""
-        base = target == self.placement.base
-        if base and self.base is not None:
-            return self.base
-        directory = _Dir(
-            source, target, made=self.placement.exists(self.dst, target), way=way
-        )
-        directory.entry = self.placement.dirs.get(target)
-        if base:
-            self.base = directory
-        return directory
+    src: TreeFileOperationHandler
 
     async def made(self, directory: _Dir) -> bool:
         """Make a destination directory, unless it is made: whether it is there."""
@@ -414,7 +346,7 @@ class _TreeCopy(PathOperation):
             await self._emit_event((entry, error))
             return False
         if went:
-            _count(self.op, **counts)
+            self.counted(**counts)
             await self._emit_event(("done", entry["name"], target))
         return went
 
@@ -471,21 +403,10 @@ class _TreeCopy(PathOperation):
             return True
         return await self.made(parent_value)
 
-    def parent_of(self, name: str, target: StoragePath, way: Any) -> _Dir:
-        """The destination directory a match goes in: path2's, else its way's where it maps there."""
-        parent = _parent(self.dst, target)
-        if (
-            isinstance(way, _Dir)
-            and way.target == parent
-            and parent != self.placement.base
-        ):
-            return way
-        return self.directory(name, StoragePath(parent))
-
     async def copy(self, entry: Entry, target: StoragePath, parent: _Dir) -> bool:
         """Copy or move a file into its destination directory, made first where required, and not yet: whether it went."""
         self.found = True
-        _count(self.op, files_found=1)
+        self.counted(files_found=1)
         if self.rules.parents_required and not await self.made(parent):
             return False  # Its directory's error tells.
         send = _send(

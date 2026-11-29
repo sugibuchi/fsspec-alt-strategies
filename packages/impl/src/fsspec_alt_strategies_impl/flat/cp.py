@@ -24,10 +24,10 @@ from typing import TYPE_CHECKING, Any
 from fsspec_alt_strategies.states import CpState, MvState
 
 from ..common.cp import (
-    _count,
+    _Copy,
+    _Dir,
     _into_itself,
     _IntoItself,
-    _map_event,
     _parent,
     _rm_request,
     _rmdir,
@@ -36,7 +36,7 @@ from ..common.cp import (
     _top,
     _unlisted,
 )
-from ..common.glob import PathOperation, TraverseSubtree
+from ..common.glob import TraverseSubtree
 from ..common.handler import FileTransfer, StoragePath
 from ..common.operation import Operation
 from ..common.paths import _check_maxdepth
@@ -267,7 +267,7 @@ def _flat_copies(
                     if op.cancelling():
                         break  # Nothing new sent, and the listing ends at once.
                     for event in await copy.round(events):
-                        yield _map_event(op, src, event)
+                        yield copy.map_event(event)
         except ExceptionGroup as group:
             if (refused := _into_itself(group)) is None:
                 raise
@@ -277,27 +277,7 @@ def _flat_copies(
     return Operation(run, state)
 
 
-class _Dir:
-    """A destination directory: the ``map`` value of the source directory filling it.
-
-    ``made`` is True once made, its making emitted, or known to exist, None
-    once failing to be, and False before. ``way`` is whether its source is
-    only on the way to the matches.
-    """
-
-    __slots__ = ("entry", "made", "source", "target", "way")
-
-    def __init__(
-        self, source: str, target: StoragePath, *, made: bool, way: bool
-    ) -> None:
-        self.source = source  # Named by its error.
-        self.target = target
-        self.made: bool | None = made
-        self.entry: Entry | None = None
-        self.way = way
-
-
-class _FlatCopy(PathOperation):
+class _FlatCopy(_Copy):
     """`_flat_cp`'s and `_flat_mv`'s map-reduce, which schedules, and `round`, which sends.
 
     ``map`` places each path as `tree.cp`'s does, and emits ``("file", entry,
@@ -308,6 +288,8 @@ class _FlatCopy(PathOperation):
     them: the directories, then the keys in batches and the matches going
     whole, then a move's sources and directories.
     """
+
+    src: TreeFileOperationHandler
 
     def __init__(
         self,
@@ -327,43 +309,26 @@ class _FlatCopy(PathOperation):
         batch_size: int,
         copies: bool,
     ) -> None:
-        super().__init__(emit_event, op, src)
-        self.src = src  # The handler, its requests' limit's: typed as the source.
-        self.dst = dst
-        self.transfer = transfer
-        self.placement = placement
-        self.rules = rules
-        # The trees' roots, made from the paths given, not listed.
-        self.roots = roots
-        self.move = move
-        self.same_storage = same_storage
-        self.maxdepth = maxdepth
-        self.whole = whole
+        super().__init__(
+            emit_event,
+            op,
+            src,
+            dst,
+            transfer,
+            placement,
+            rules,
+            roots,
+            move=move,
+            same_storage=same_storage,
+            maxdepth=maxdepth,
+            whole=whole,
+        )
         # The keys go in batches of batch_size, else each alone; a move by
         # copies deletes its sources in batches of rm_batch_size.
         self.batch_size = batch_size
         self.copies = copies
-        if rules.whole:
-            _count(op, **{"roots_renamed" if move else "roots_copied": 0})
-        # Whether any path matched was found: none raises, as with fsspec's copy.
-        self.found = False
-        # path2's destination directory, which a list's paths all go in.
-        self.base: _Dir | None = None
 
     # The map-reduce: scheduling.
-
-    def directory(self, source: str, target: StoragePath, *, way: bool = False) -> _Dir:
-        """A destination directory, made if known to exist: path2's is one."""
-        base = target == self.placement.base
-        if base and self.base is not None:
-            return self.base
-        directory = _Dir(
-            source, target, made=self.placement.exists(self.dst, target), way=way
-        )
-        directory.entry = self.placement.dirs.get(target)
-        if base:
-            self.base = directory
-        return directory
 
     async def need(self, directory: _Dir, *, needed: bool = False) -> None:
         """Emit a directory's making once, before what goes in it, where ``needed`` or required."""
@@ -413,22 +378,11 @@ class _FlatCopy(PathOperation):
             return True
         return self.directory(name, target)
 
-    def parent_of(self, name: str, target: StoragePath, way: Any) -> _Dir:
-        """The destination directory a match goes in: path2's, else its way's where it maps there."""
-        parent = _parent(self.dst, target)
-        if (
-            isinstance(way, _Dir)
-            and way.target == parent
-            and parent != self.placement.base
-        ):
-            return way
-        return self.directory(name, StoragePath(parent))
-
     async def schedule_file(
         self, entry: Entry, target: StoragePath, parent: _Dir
     ) -> bool:
         self.found = True
-        _count(self.op, files_found=1)
+        self.counted(files_found=1)
         await self.need(parent)
         await self._emit_event(("file", entry, target, parent))
         return True
@@ -554,7 +508,7 @@ class _FlatCopy(PathOperation):
             return [(entry, error)]
         if not went:
             return []
-        _count(self.op, **counts)
+        self.counted(**counts)
         return [("done", entry["name"], target)]
 
     async def batch(self, files: list[tuple[Entry, StoragePath, _Dir]]) -> list[Any]:
@@ -600,7 +554,7 @@ class _FlatCopy(PathOperation):
             return [(entry, failure)]
         if self.copies:
             return [("copied", entry, target)]  # Its source deleted next.
-        _count(self.op, **{"files_moved" if self.move else "files_copied": 1})
+        self.counted(**{"files_moved" if self.move else "files_copied": 1})
         return [("done", entry["name"], target)]
 
     async def send_whole(
@@ -641,7 +595,7 @@ class _FlatCopy(PathOperation):
         out: list[Any] = [(undone[0], o) for o in outcomes if isinstance(o, Exception)]
         for entry, target in files:
             if entry["name"] in deleted:
-                _count(self.op, files_moved=1)
+                self.counted(files_moved=1)
                 out.append(("done", entry["name"], target))
         return out
 

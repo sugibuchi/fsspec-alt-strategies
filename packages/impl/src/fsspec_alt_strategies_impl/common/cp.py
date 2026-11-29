@@ -4,12 +4,14 @@
 
 `_start` opens both handlers and reads where the paths given go, as fsspec's
 ``copy`` places them, into a `_Placement`, and the destination's profile into
-`_Rules`. The rest are each copy's tools: `_top` places a match, `_send`
-sends a file, and `_map_event` maps an event to what the operation yields.
-Each strategy writes its own map-reduce, on a `glob.PathOperation`, which
-sends the requests.
+`_Rules`. `_Copy` is the `glob.PathOperation` both `tree.cp`'s and
+`flat.cp`'s actions build on, as `rm._Deletion` is rm's: the operation's
+state counted, the destination directories, each a `_Dir`, and each event
+mapped to what the operation yields. Each strategy writes its own
+map-reduce. The rest are tools: `_top` places a match, and `_send` sends a
+file.
 
-This module depends on `handler`, `operation` and `patterns`.
+This module depends on `glob`, `handler`, `operation` and `patterns`.
 """
 
 from __future__ import annotations
@@ -19,12 +21,14 @@ from dataclasses import dataclass, field, replace
 from glob import has_magic
 from typing import TYPE_CHECKING, Any, cast
 
+from .glob import PathOperation
+from .handler import StoragePath
 from .patterns import _search_roots
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from .handler import Entry, StorageHandler, StoragePath
+    from .handler import Entry, StorageHandler
     from .operation import Operation
     from .patterns import _Search
     from .transfer import _Transfer
@@ -275,24 +279,110 @@ def _rm_request(
     )
 
 
-def _count(op: Operation[Any, Any], **counts: int) -> None:
-    """Count in the state what was done, as it is: yielded or not, e.g. once closed."""
-    state = op.state
-    op.state = replace(
-        state, **{k: (getattr(state, k) or 0) + v for k, v in counts.items()}
-    )
+class _Dir:
+    """A destination directory: the ``map`` value of the source directory filling it.
+
+    ``made`` is True once made, or its making emitted, or known to exist,
+    None once failing to be, and False before. ``way`` is whether its source
+    is only on the way to the matches.
+    """
+
+    __slots__ = ("entry", "made", "source", "target", "way")
+
+    def __init__(
+        self, source: str, target: StoragePath, *, made: bool, way: bool
+    ) -> None:
+        self.source = source  # Named by its error.
+        self.target = target
+        self.made: bool | None = made
+        self.entry: Entry | None = None
+        self.way = way
 
 
-def _map_event(op: Operation[Any, Any], src: StorageHandler, event: Any) -> Any:
-    """What the operation yields of an event, ``("done", source, destination)`` or ``(entry, error)``, its state's current its source."""
-    state = op.state
-    if event[0] == "done":
-        op.state = replace(state, current=event[1])
-        return event[1], event[2]
-    entry, error = event
-    current = src.trim(entry["name"]) or state.current
-    op.state = replace(state, current=current, errors=state.errors + 1)
-    return cast("Exception", error)
+class _Copy(PathOperation):
+    """What both copies and moves share: the operation's state, the destination directories, and what it yields of each event.
+
+    Each outcome is an event ``("done", source, destination)`` or ``(entry,
+    error)``, which `map_event` turns into what the operation yields.
+    """
+
+    def __init__(
+        self,
+        emit_event: Any,
+        op: Operation[Any, Any],
+        src: StorageHandler,
+        dst: StorageHandler,
+        transfer: _Transfer,
+        placement: _Placement,
+        rules: _Rules,
+        roots: set[str],
+        *,
+        move: bool,
+        same_storage: bool,
+        maxdepth: int | None,
+        whole: bool,
+    ) -> None:
+        super().__init__(emit_event, op, src)
+        self.src = src  # The handler, its requests' limit's.
+        self.dst = dst
+        self.transfer = transfer
+        self.placement = placement
+        self.rules = rules
+        # The trees' roots, made from the paths given, not listed.
+        self.roots = roots
+        self.move = move
+        self.same_storage = same_storage
+        self.maxdepth = maxdepth
+        self.whole = whole
+        if rules.whole:
+            self.counted(**{"roots_renamed" if move else "roots_copied": 0})
+        # Whether any path matched was found: none raises, as with fsspec's copy.
+        self.found = False
+        # path2's destination directory, which a list's paths all go in.
+        self.base: _Dir | None = None
+
+    def map_event(self, event: Any) -> Any:
+        """What the operation yields of an event, its state's current its source."""
+        op = self.op
+        state = op.state
+        if event[0] == "done":
+            op.state = replace(state, current=event[1])
+            return event[1], event[2]
+        entry, error = event
+        current = self.src.trim(entry["name"]) or state.current
+        op.state = replace(state, current=current, errors=state.errors + 1)
+        return cast("Exception", error)
+
+    def counted(self, **counts: int) -> None:
+        """Count in the state what was done, as it is: yielded or not, e.g. once closed."""
+        state = self.op.state
+        self.op.state = replace(
+            state, **{k: (getattr(state, k) or 0) + v for k, v in counts.items()}
+        )
+
+    def directory(self, source: str, target: StoragePath, *, way: bool = False) -> _Dir:
+        """A destination directory, made if known to exist: path2's is one."""
+        base = target == self.placement.base
+        if base and self.base is not None:
+            return self.base
+        directory = _Dir(
+            source, target, made=self.placement.exists(self.dst, target), way=way
+        )
+        directory.entry = self.placement.dirs.get(target)
+        if base:
+            self.base = directory
+        return directory
+
+    def parent_of(self, name: str, target: StoragePath, way: Any) -> _Dir:
+        """The destination directory a match goes in: path2's, else its way's where it maps there."""
+        parent = _parent(self.dst, target)
+        if (
+            isinstance(way, _Dir)
+            and way.target == parent
+            and parent != self.placement.base
+        ):
+            return way
+        return self.directory(name, StoragePath(parent))
 
 
 def _unlisted(src: StorageHandler, entry: Entry, roots: set[str]) -> bool:
