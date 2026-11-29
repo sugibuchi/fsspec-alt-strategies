@@ -485,11 +485,11 @@ class _TreeDeletion(_Deletion):
 class _FlatDeletion(_Deletion):
     """`_flat_rm`'s map-reduce, which only plans, and `consume`, which deletes.
 
-    A file's `reduce` emits ``("key", entry)``. So does a directory's where
-    it has a marker, or is a root emptied, with ``"marker"``, as it has an
-    object to delete. One with anything below that failed to list emits
-    nothing, and its value is False, as is each above it. `consume` deletes
-    a round of them by ``rm_files``, in batches of ``rm_batch_size``, in no
+    A file's `reduce` emits its entry. So does a directory's where it has a
+    marker, or is a root emptied, with ``"marker"``, as it has an object to
+    delete. The events are only these: each root is one `TraverseSubtree`,
+    whose listing's error is raised, never emitted. `consume` deletes a
+    round of them by ``rm_files``, in batches of ``rm_batch_size``, in no
     order. Each path deleted is an outcome ``("deleted", path,
     is_directory)``, and each error ``(entry, error)``.
     """
@@ -547,40 +547,31 @@ class _FlatDeletion(_Deletion):
         if entry["type"] != "directory":
             self.count_found(1)
             self.found = True
-            await self._emit_event(("key", entry))
+            await self._emit_event(self.trimmed(entry))
             return True
-        planned = True
-        async for below in values:
-            planned &= below is True
-        if not planned:
-            return False  # Kept, with what failed to list in it.
+        async for _ in values:
+            pass
         # An object store's directory exists by its keys, or its marker: one
         # listed, unlike a root, which is the path given.
         name = entry["name"].rstrip("/")
         self.found |= bool(entry.get("marker")) or name not in self.tops
         if entry.get("marker") or self.key(entry["name"]) in self.roots:
-            await self._emit_event(("key", {**entry, "marker": True}))
+            await self._emit_event(self.trimmed({**entry, "marker": True}))
         return True
 
-    async def consume(self, events: list[Any]) -> list[Any]:
-        """Delete what a round of events plans: their outcomes, after the events passed on, e.g. a listing's error."""
-        out: list[Any] = []
-        keys: list[Entry] = []
-        for event in events:
-            if event[0] == "key":
-                keys.append({**event[1], "name": self.handler.trim(event[1]["name"])})
-            else:
-                out.append(event)
-        if keys and not self.op.cancelling():
-            size = self.batch_size
-            batches = await asyncio.gather(
-                *(
-                    self.delete_batch(keys[i : i + size])
-                    for i in range(0, len(keys), size)
-                )
-            )
-            out.extend(outcome for batch in batches for outcome in batch)
-        return out
+    def trimmed(self, entry: Entry) -> Entry:
+        """An entry to delete, its name as ``rm_files`` takes it."""
+        return {**entry, "name": self.handler.trim(entry["name"])}
+
+    async def consume(self, keys: list[Entry]) -> list[Any]:
+        """Delete a round of the keys and markers emitted, by ``rm_files``: their outcomes."""
+        if self.op.cancelling():
+            return []
+        size = self.batch_size
+        batches = await asyncio.gather(
+            *(self.delete_batch(keys[i : i + size]) for i in range(0, len(keys), size))
+        )
+        return [outcome for batch in batches for outcome in batch]
 
     async def delete_batch(self, entries: list[Entry]) -> list[Any]:
         """A batch's outcomes, by the handler's ``rm_files``: an error raised fails it whole.
