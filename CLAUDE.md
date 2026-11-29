@@ -123,8 +123,8 @@ code: read it before adding a strategy or a handler.
   - `parent=`, the destination's parent's entry, as `makedirs` returned it or an `info` found it. `cp_tree` and
     `mv_tree` take it too.
 
-  `tree.cp._Places` knows what placing the paths found, `path2` missing or existing. Below, each destination
-  directory, a `tree.cp._Dir`, keeps its own: what goes in it is told its `missing` and its `entry`.
+  `common.cp._Placement` knows what placing the paths found, `path2` missing or existing. Each destination
+  directory, a `common.cp._Dir`, keeps its `entry` for what goes in it.
 
   `makedirs` returns the entry of the directory made, or None. Every override of those primitives takes `missing` and
   `parent`, used or not.
@@ -174,7 +174,7 @@ code: read it before adding a strategy or a handler.
 - A wrapper of one library declares its profile, limits and batch sizes as class attributes. A `known_implementations`
   entry gives them only to the generic `FsspecTreeHandler` and `FsspecFlatHandler`. The latter wraps an object store:
   its `ils_recursive` lists by `find`.
-- A copy or move places a single path as fsspec's `copy` does, by `tree.cp._Places`. A pattern's matches go under
+- A copy or move places a single path as fsspec's `copy` does, by `common.cp._place`. A pattern's matches go under
   the pattern's literal root, and a list's under their names, each as the traversal finds it: fsspec's common prefix
   of all the matches is known only at the end. Each path below a match goes by the destination's `join`, under its
   directory's map value.
@@ -235,17 +235,17 @@ code: read it before adding a strategy or a handler.
   `FsspecFlatHandler` and `FlatView` choose `_flat_rm`. Never make `_tree_rm` batch, nor `_flat_rm` keep an order.
 - `_tree_rm`'s and `_flat_rm`'s actions share `common.rm._Deletion`: the state counted, and `map_event`, what the
   operation yields of each event.
-- cp and mv have two strategies each, as rm does, in `tree/cp.py` and `tree/mv.py`. The source's handler chooses
-  them by overriding `cp` and `mv`: the destination may be any storage.
-  - `_tree_cp` and `_tree_mv`, for real directories, act in their map-reduce, `tree.cp._TreeCopy`: a destination
-    directory made as its files need it, each file as it is listed, and for a move each source directory after all
+- cp and mv have two strategies each, as rm does, `tree/cp.py`'s and `flat/cp.py`'s. The source's handler
+  chooses them by overriding `cp` and `mv`: the destination may be any storage.
+  - `_tree_cp` and `_tree_mv`, for real directories, act in their map-reduce, `_TreeCopy`: a destination directory
+    made once, before its first file, each file as it is listed, and for a move each source directory after all
     below it. They list by `VisitDirectory` alone, and never send batches;
-  - `_flat_cp` and `_flat_mv`, for an object store, only plan in theirs, `tree.cp._FlatCopy`, by `TraverseSubtree`
-    alone. It emits each operation, and its operation sends a round of them: the directories, then the keys, by
-    `cp_files` or `mv_files` in batches, then a move's sources and directories.
+  - `_flat_cp` and `_flat_mv`, for an object store, only plan in theirs, `_FlatCopy`, by `TraverseSubtree` alone. It
+    emits each operation, and its operation sends a round of them: the directories, then the keys, by `cp_files` or
+    `mv_files` in batches, then a move's sources and directories.
 
-  Both share `tree.cp._Copy`: `_Places` places each match, and a path below one goes under its directory's `_Dir`.
-  `FsspecFlatHandler` and `FlatView` choose the flat ones. Never make `_tree_cp` batch.
+  Both build on `common.cp._Copy`, which places each match by the `_Placement`, and a path below one under its
+  directory's `_Dir`. `FsspecFlatHandler` and `FlatView` choose the flat ones. Never make `_tree_cp` batch.
 - `_flat_mv` within a storage declaring `renames_files=False` copies its keys in batches, then deletes their sources in
   batches of `rm_batch_size`. Elsewhere, each file moves by `mv_file`, or by `mv_files` in batches.
 ### Packages

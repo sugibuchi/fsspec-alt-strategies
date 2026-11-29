@@ -376,20 +376,23 @@ A strategy replacing an fsspec method answers as it does. Where it departs on pu
 
 ### Placement
 
-A copy or move places a single path as fsspec's `copy` does, by `tree/cp.py`'s `_Places`. A pattern's matches
-go under its literal root, and a list's under their names, as the traversal finds them. Below a match, each
-directory's map value, a `_Match`, places what is in it, by the destination's `join`.
+`common/cp.py`'s `_place` reads where the paths given go, as fsspec's `copy` places them, into a `_Placement`: a
+single path into or onto `path2`, a pattern's matches under its literal root, and a list's under their names. Two
+paths of one name go to one place, the later replacing the earlier, as with fsspec's.
 
-Each destination directory is a `_Dir`, held by the map values of what goes in it, never in a table of the whole
-copy. It knows whether it is made, its entry for what goes in it, and whether it was found missing. The two copies
-share the placing, in `_Copy`, and act apart:
+Each directory's map value is its destination directory, a `_Dir`, held by the map values of what goes in it, never
+in a table of the whole copy. A path below a match goes under it, by the destination's `join`. A directory on the way
+to the matches is a `_Way`, its matches placed by the `_Placement`. The two copies share the placing, in `_Copy`, and
+act apart:
 
-- `_TreeCopy` acts in its map-reduce. A file is copied in its `reduce`, its directory made first where the
-  destination needs it, once. A directory's value is whether all in it went: a move deletes it then, else keeps it,
-  and each above it.
-- `_FlatCopy` only plans. It emits `("mkdir", dir)`, `("file", entry, match)`, `("whole", entry, match)` and
-  `("rmdir", entry, match)`, and its operation sends a round of them, stage by stage: the directories, then the keys,
-  by `cp_files` or `mv_files` in batches, then a move's sources and directories.
+- `_TreeCopy` acts in its map-reduce. A file is copied in its `reduce`, its directory made once first, where the
+  destination needs it. A directory's value is whether all in it went: a move deletes it then, else keeps it, and
+  each above it.
+- `_FlatCopy` only plans. It emits `("mkdir", dir)`, `("file", entry, target, dir)`, `("whole", entry, dir)` and
+  `("rmdir", entry, dir)`, and its operation sends a round of them, stage by stage: the directories, then the keys, by
+  `cp_files` or `mv_files` in batches, then a move's sources and directories.
+
+A destination's `makedirs` makes its parents too: a storage making one level per request does so in its handler.
 
 ### Copies between storages
 
@@ -554,7 +557,7 @@ profile only saves requests or data:
 | `renames_directories`      | True: every request in a directory moved whole by one `mv_tree`        |
 | `deletes_directories`      | True: every request in a directory deleted whole by one `rm_tree`      |
 | `copies_directories`       | True: every request in a directory copied whole by one `cp_tree`       |
-| `case_sensitive`           | False: a path moved onto itself in another case, by one `mv_tree`      |
+| `case_sensitive`           | Nothing yet: no strategy reads it                                      |
 | `atomic_writes`            | True: the temporary file and the move of a copy between storages       |
 | `recursive_ls`             | True: a request per directory, a subtree listed by one `ils_recursive` |
 | `recursive_ls_with_prefix` | True: the directories a glob lists, by one listing narrowed            |
@@ -567,16 +570,15 @@ profile only saves requests or data:
   with or without a hierarchical namespace, is several handlers under a router: one per bucket.
 - The filesystem exposes no profile: it is the handler's alone.
 - A deletion reads the profile of the handler it deletes from.
-- A copy or move reads the destination's. `copy_parents_required`, `renames_files`, `renames_directories`,
-  `copies_directories` and `case_sensitive` count only within one storage, and `atomic_writes` only between two.
+- A copy or move reads the destination's. `copy_parents_required`, `renames_files`, `renames_directories` and
+  `copies_directories` count only within one storage, and `atomic_writes` only between two.
 - Between two storages, a file copied is written: `parents_required` counts. Within one, it goes by the storage's own
   copy, which may make no parent where a write does, as on Microsoft Graph: `copy_parents_required` counts.
 - `recursive_ls` and `recursive_ls_with_prefix` tell of the handler's `ils_recursive`, as "Listings" says. They are
   False by default, never None: a directory per request is right on any storage.
 - Any other field left None is unknown, and the strategy takes the way right on any storage.
-- `case_sensitive` is the exception: no way is right on both kinds of names. Unknown, paths are compared as fsspec
-  compares them, as strings. On a storage whose names are not case-sensitive, a path copied or moved onto itself in
-  another case then goes into itself, as with fsspec's own.
+- The copies compare paths as fsspec does, as strings, whatever `case_sensitive` says. On a storage whose names are
+  not case-sensitive, a path copied or moved onto itself in another case then goes into itself, as with fsspec's own.
 - A wrong field gives wrong results, as the library never checks it against the storage.
 - A field is added only when a strategy saves requests or data with it.
 

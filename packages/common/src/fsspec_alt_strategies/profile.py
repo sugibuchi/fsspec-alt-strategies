@@ -83,13 +83,10 @@ class StorageProfile:
         and its files copied one by one. True holds between any two paths of
         the filesystem, as ``renames_directories`` does.
     case_sensitive : bool, optional
-        Whether two paths differing only in case are two paths. False, as on
-        SMB shares, Dropbox, or a local disk on Windows or macOS, a copy or
-        move within the storage compares paths folded by ``str.lower``. A
-        path copied onto itself in another case is then left as it is, and
-        one moved so is renamed. Unknown by default, taken as True, as
-        fsspec compares paths: no request tells a path from itself in
-        another case.
+        Whether two paths differing only in case are two paths: False as on
+        SMB shares, Dropbox, or a local disk on Windows or macOS. No strategy
+        reads it yet: the copies compare paths as fsspec does, as strings.
+        Unknown by default.
     atomic_writes : bool, optional
         Whether a file written is seen only once complete, and a write failed
         leaves the file that was there, as an upload to S3, Google Cloud

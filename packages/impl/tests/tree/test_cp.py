@@ -183,28 +183,6 @@ async def test_a_list_keeps_the_trees_of_its_dirs(
     ]
 
 
-@pytest.mark.parametrize(
-    ("paths", "destination"),
-    [
-        (
-            ["data/2024/01/part-0.parquet", "data/2023/01/part-0.parquet"],
-            "copied/part-0.parquet",
-        ),
-        (["data/*/01"], "copied/01/part-0.parquet"),  # Directories.
-    ],
-)
-async def test_a_list_copies_only_the_first_of_a_name(
-    any_fs: SimulatedFileSystem, paths: list[str], destination: str
-) -> None:
-    _tree(any_fs)
-    copied, errors = await _collect_with_errors(_cp(any_fs, paths, "copied"))
-    # The first in path order is copied, as GNU's cp does, never overwritten.
-    assert copied == [("data/2023/01/part-0.parquet", destination)]
-    assert any_fs._file_data[copied[0][1]].data == b"data/2023/01/part-0.parquet"
-    assert [type(e) for e in errors] == [FileExistsError]
-    assert "data/2024/01" in errors[0].__notes__[0]
-
-
 async def test_a_list_matching_nothing_raises(any_fs: SimulatedFileSystem) -> None:
     _tree(any_fs)
     with pytest.raises(FileNotFoundError):
@@ -290,41 +268,6 @@ async def test_a_storage_requiring_parents() -> None:
     assert await fs._exists("new/deep/copied/2023/01/part-0.parquet")
     _, errors = await _collect_with_errors(_cp(fs, "data/README.md", "other/README.md"))
     assert errors == []
-
-
-async def test_a_storage_requiring_parents_gets_each_directory_once() -> None:
-    fs = SimulatedFileSystem(
-        hierarchical=True, parents_required=True, asynchronous=True
-    )
-    _tree(fs)
-    fs.add_dir("data/empty")
-    made: list[str] = []
-
-    async def mkdir(path: str, exist_ok: bool = False) -> None:
-        # One directory per request, as SFTP's MKDIR: its parent must exist.
-        made.append(path)
-        await fs._mkdir(path, create_parents=False)
-
-    profile = StorageProfile(parents_required=True)
-    _, errors = await _collect_with_errors(
-        _cp(fs, "data", "copied", profile=profile, dst_makedirs=mkdir)
-    )
-    assert errors == []
-    # Each directory once, after its parent: 2023 and 2024 too, holding only
-    # directories, so that theirs need no parent made.
-    assert sorted(made) == [
-        "copied",
-        "copied/2023",
-        "copied/2023/01",
-        "copied/2023/02",
-        "copied/2024",
-        "copied/2024/01",
-        "copied/empty",
-    ]
-    for path in made:
-        parent = path.rpartition("/")[0]
-        assert not parent or made.index(parent) < made.index(path)
-    assert await fs._exists("copied/2023/01/part-0.parquet")
 
 
 async def test_a_storage_refusing_to_overwrite() -> None:
@@ -529,31 +472,6 @@ def _folding(fs: SimulatedFileSystem) -> Any:
     return info
 
 
-@pytest.mark.parametrize("path2", ["DATA", "Data"])
-async def test_a_dir_copied_onto_itself_in_another_case_is_left(
-    hierarchical_fs: SimulatedFileSystem, path2: str
-) -> None:
-    _tree(hierarchical_fs)
-    hierarchical_fs.reset_stats()
-    profile = StorageProfile(case_sensitive=False)
-    op = _cp(
-        hierarchical_fs, "data", path2, info=_folding(hierarchical_fs), profile=profile
-    )
-    assert await _collect_with_errors(op) == ([], [])
-    assert hierarchical_fs.stats.calls == {}
-
-
-async def test_a_dir_copied_into_itself_in_another_case_is_refused(
-    hierarchical_fs: SimulatedFileSystem,
-) -> None:
-    _tree(hierarchical_fs)
-    profile = StorageProfile(case_sensitive=False)
-    with pytest.raises(ValueError, match="Cannot copy 'data' into itself"):
-        await _collect_with_errors(
-            _cp(hierarchical_fs, "data", "DATA/inner", profile=profile)
-        )
-
-
 async def test_unknown_case_a_dir_goes_into_its_other_case(
     hierarchical_fs: SimulatedFileSystem,
 ) -> None:
@@ -616,17 +534,6 @@ async def test_maxdepth_requests(hierarchical_fs: SimulatedFileSystem) -> None:
 async def test_maxdepth_below_1_is_refused(any_fs: SimulatedFileSystem) -> None:
     with pytest.raises(ValueError, match="maxdepth"):
         _cp(any_fs, "data", "copied", maxdepth=0)
-
-
-async def test_a_list_yields_a_name_taken_when_the_rest_is_in_place(
-    any_fs: SimulatedFileSystem,
-) -> None:
-    any_fs.add_file("a/x", b"a")
-    any_fs.add_file("b/x", b"b")
-    copied, errors = await _collect_with_errors(_cp(any_fs, ["a/x", "b/x"], "a"))
-    assert copied == []
-    assert [type(e) for e in errors] == [FileExistsError]
-    assert any_fs._file_data["a/x"].data == b"a"
 
 
 async def test_a_copy_between_two_storages_streams_each_file_by_default(

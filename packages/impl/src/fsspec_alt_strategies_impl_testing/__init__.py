@@ -52,10 +52,9 @@ from fsspec_alt_strategies_impl.files.fsspec_transaction import (
     AdaptiveWritableTransaction,
     TransactionFile,
 )
+from fsspec_alt_strategies_impl.flat.cp import _flat_cp, _flat_mv
 from fsspec_alt_strategies_impl.flat.rm import _flat_rm
-from fsspec_alt_strategies_impl.tree.cp import _flat_cp
 from fsspec_alt_strategies_impl.tree.handler import TreeFileOperationHandler
-from fsspec_alt_strategies_impl.tree.mv import _flat_mv
 
 if TYPE_CHECKING:
     from collections.abc import (

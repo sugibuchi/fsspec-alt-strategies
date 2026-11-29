@@ -9,8 +9,7 @@ import pytest
 from fsspec_alt_strategies.profile import StorageProfile
 from fsspec_alt_strategies_impl.common.operation import _collect_with_errors
 from fsspec_alt_strategies_impl.common.transfer import _across
-from fsspec_alt_strategies_impl.tree.cp import _tree_cp
-from fsspec_alt_strategies_impl.tree.mv import _tree_mv
+from fsspec_alt_strategies_impl.tree.cp import _tree_cp, _tree_mv
 from fsspec_alt_strategies_impl_testing import FlatView, SimulatedFileSystem, TreeView
 
 if TYPE_CHECKING:
@@ -184,18 +183,17 @@ async def test_what_goes_into_a_directory_made_gets_its_entry(
     hierarchical_fs: SimulatedFileSystem, strategy: Any
 ) -> None:
     _tree(hierarchical_fs)
-    # Parents first, each directory made by one makedirs, after its parent.
+    # Each directory made by one makedirs, before the first file goes in it.
     profile = StorageProfile(parents_required=True, copy_parents_required=True)
     handler = _Parenting(hierarchical_fs, storage_profile=profile)
     _, errors = await _collect_with_errors(strategy(handler, handler, "data", "new"))
     assert errors == []
     names = {p: (e or {}).get("name") for p, e in handler.parents.items()}
-    # Each item made below a directory made gets that directory's entry, with its id.
-    assert names["new/a"] == "new"
-    assert names["new/a/b"] == "new/a"
+    # Each file gets its directory's entry, as makedirs returned it, with its id.
+    assert names["new/a/x"] == "new/a"
     assert names["new/a/b/y"] == "new/a/b"
     assert names["new/z"] == "new"
-    assert all("id" in e for p, e in handler.parents.items() if p != "new")
+    assert all("id" in handler.parents[f] for f in ("new/a/x", "new/a/b/y", "new/z"))
 
 
 async def test_what_goes_into_an_existing_directory_gets_its_info() -> None:

@@ -24,9 +24,9 @@ from fsspec_alt_strategies.states import RmState
 from ..common.glob import VisitDirectory
 from ..common.operation import Operation
 from ..common.paths import _check_maxdepth
+from ..common.patterns import _search_roots
 from ..common.rm import _check_found, _Deletion
 from ..common.tree import TreeTraversal, _write
-from .glob import _search_roots
 from .walk import _MAX_RUNNING
 
 if TYPE_CHECKING:

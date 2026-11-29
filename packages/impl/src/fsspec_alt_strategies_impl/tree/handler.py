@@ -16,11 +16,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Literal
 
 from ..common.handler import FileOperationHandler
-from .cp import _tree_cp
+from .cp import _tree_cp, _tree_mv
 from .du import _tree_du
 from .find import _tree_find
 from .glob import _tree_glob
-from .mv import _tree_mv
 from .rm import _tree_rm
 from .walk import _tree_walk
 

@@ -35,7 +35,7 @@ from fsspec_alt_strategies.states import GlobState
 
 from ..common.operation import Operation
 from ..common.paths import _check_maxdepth
-from ..common.patterns import _inside, _Search
+from ..common.patterns import _Search, _search_roots, _shared_start
 from .find import _Found, _read
 from .walk import _MAX_RUNNING
 
@@ -155,42 +155,6 @@ def _alone(root: str, searches: list[_Search]) -> bool:
     """Whether no pattern can match below a root, e.g. a path without wildcards alone: its ``info`` tells it all."""
     entry: Entry = {"name": root, "type": "directory"}
     return bool(root) and not any(s.descend(entry) for s in searches)
-
-
-def _search_roots(
-    handler: TreeFileOperationHandler,
-    path: StoragePath | Sequence[StoragePath],
-    *,
-    withdirs: bool = True,
-    maxdepth: int | None = None,
-) -> list[tuple[str, list[_Search]]]:
-    """The roots to walk for glob patterns, each with the patterns, split and compiled, that it serves.
-
-    ``path`` is a pattern, or patterns, as `_tree_glob` takes them: a
-    trailing "/" matches only directories. A pattern whose literal root is
-    inside another's is walked from that root: their trees are one. It
-    raises ValueError if a ``**`` is not a whole segment.
-    """
-    searches = [
-        _Search(handler.trim(given), given.endswith("/"), withdirs, maxdepth)
-        for given in ([path] if isinstance(path, str) else path)
-    ]
-    roots = sorted({s.root for s in searches})
-    tops = [r for r in roots if not any(_inside(r, o) for o in roots if o != r)]
-    return [
-        (top, [s for s in searches if s.root == top or _inside(s.root, top)])
-        for top in tops
-    ]
-
-
-def _shared_start(literals: list[str]) -> str:
-    """The longest string all of `literals` start with."""
-    first, last = min(literals), max(literals)
-    size = next(
-        (i for i, (a, b) in enumerate(zip(first, last, strict=False)) if a != b),
-        len(first),
-    )
-    return first[:size]
 
 
 def _walk(

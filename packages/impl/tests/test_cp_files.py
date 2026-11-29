@@ -15,8 +15,8 @@ from fsspec_alt_strategies_impl.common.cp_files import (
 )
 from fsspec_alt_strategies_impl.common.handler import FileTransfer
 from fsspec_alt_strategies_impl.common.operation import _collect_with_errors
-from fsspec_alt_strategies_impl.tree.cp import _flat_cp, _tree_cp
-from fsspec_alt_strategies_impl.tree.mv import _flat_mv, _tree_mv
+from fsspec_alt_strategies_impl.flat.cp import _flat_cp, _flat_mv
+from fsspec_alt_strategies_impl.tree.cp import _tree_cp, _tree_mv
 from fsspec_alt_strategies_impl_testing import (
     FlatView,
     SimulatedFileSystem,

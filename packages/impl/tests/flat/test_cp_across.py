@@ -11,7 +11,7 @@ from fsspec.utils import other_paths
 from fsspec_alt_strategies.profile import StorageProfile
 from fsspec_alt_strategies.states import CpState
 from fsspec_alt_strategies_impl.common.operation import _collect_with_errors
-from fsspec_alt_strategies_impl.tree.cp import _flat_cp
+from fsspec_alt_strategies_impl.flat.cp import _flat_cp
 from fsspec_alt_strategies_impl_testing import FlatView, SimulatedFileSystem
 
 
@@ -184,9 +184,10 @@ async def test_patterns_and_lists_place_as_on_one_storage(
     copied, errors = await _collect_with_errors(
         _across(flat_fs, dst, ["data/2023/01", "data/2024/01"], "listed")
     )
-    # Two roots of one name: the first is copied, the other reported.
-    assert copied == [("data/2023/01/part-0.parquet", "listed/01/part-0.parquet")]
-    assert [type(e) for e in errors] == [FileExistsError]
+    # Two roots of one name both go there, the later replacing the earlier, as
+    # with fsspec's copy.
+    assert sorted(d for _, d in copied) == ["listed/01/part-0.parquet"] * 2
+    assert errors == []
 
 
 async def test_requests_to_a_tree(flat_fs: SimulatedFileSystem) -> None:

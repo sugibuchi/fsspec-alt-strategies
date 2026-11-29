@@ -11,7 +11,7 @@ from fsspec.asyn import AsyncFileSystem
 
 from fsspec_alt_strategies.profile import StorageProfile
 from fsspec_alt_strategies_impl.common.operation import _collect_with_errors
-from fsspec_alt_strategies_impl.tree.mv import _flat_mv
+from fsspec_alt_strategies_impl.flat.cp import _flat_mv
 from fsspec_alt_strategies_impl_testing import FlatView, SimulatedFileSystem
 
 # An object store's: its directories are implicit, none is made, and it renames

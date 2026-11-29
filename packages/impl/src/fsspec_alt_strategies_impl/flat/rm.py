@@ -23,10 +23,10 @@ from fsspec_alt_strategies.states import RmState
 from ..common.glob import TraverseSubtree
 from ..common.operation import Operation
 from ..common.paths import _check_maxdepth
+from ..common.patterns import _search_roots, _shared_start
 from ..common.rm import _check_found, _Deletion
 from ..common.strategy import _check_batch_size
 from ..common.tree import TreeTraversal, _write
-from ..tree.glob import _search_roots, _shared_start
 from ..tree.walk import _MAX_RUNNING
 
 if TYPE_CHECKING:

@@ -33,10 +33,9 @@ from fsspec_alt_strategies.profile import StorageProfile
 
 from ..common.listing import implied_directories
 from ..common.rm_files import rm_by_request
+from ..flat.cp import _flat_cp, _flat_mv
 from ..flat.rm import _flat_rm
-from ..tree.cp import _flat_cp
 from ..tree.handler import TreeFileOperationHandler
-from ..tree.mv import _flat_mv
 from ._base import _FsspecHandler
 
 if TYPE_CHECKING:

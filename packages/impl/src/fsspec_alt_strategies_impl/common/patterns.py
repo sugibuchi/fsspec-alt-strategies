@@ -13,15 +13,23 @@ is ruled out too, as nothing below it can match.
 A path without wildcards is a pattern too, matching only itself: its root, at
 depth 0, below which nothing is listed.
 
-This module depends on nothing else in the package.
+`_search_roots` groups patterns by the tree each is walked in, and
+`_shared_start` gives what all a tree's matches start with.
+
+This module depends on `handler`, for types only.
 """
 
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fsspec.utils import glob_translate
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from .handler import StorageHandler, StoragePath
 
 
 def _inside(path: str, directory: str) -> bool:
@@ -170,3 +178,39 @@ def _depth(path: str, relative: str, maxdepth: int | None) -> int | None:
         return None
     else:
         return depth - path[path.find("**") :].count("/") - 1 + maxdepth
+
+
+def _search_roots(
+    handler: StorageHandler,
+    path: StoragePath | Sequence[StoragePath],
+    *,
+    withdirs: bool = True,
+    maxdepth: int | None = None,
+) -> list[tuple[str, list[_Search]]]:
+    """The roots to walk for glob patterns, each with the patterns, split and compiled, that it serves.
+
+    ``path`` is a pattern, or patterns, as `_tree_glob` takes them: a
+    trailing "/" matches only directories. A pattern whose literal root is
+    inside another's is walked from that root: their trees are one. It
+    raises ValueError if a ``**`` is not a whole segment.
+    """
+    searches = [
+        _Search(handler.trim(given), given.endswith("/"), withdirs, maxdepth)
+        for given in ([path] if isinstance(path, str) else path)
+    ]
+    roots = sorted({s.root for s in searches})
+    tops = [r for r in roots if not any(_inside(r, o) for o in roots if o != r)]
+    return [
+        (top, [s for s in searches if s.root == top or _inside(s.root, top)])
+        for top in tops
+    ]
+
+
+def _shared_start(literals: list[str]) -> str:
+    """The longest string all of `literals` start with."""
+    first, last = min(literals), max(literals)
+    size = next(
+        (i for i, (a, b) in enumerate(zip(first, last, strict=False)) if a != b),
+        len(first),
+    )
+    return first[:size]

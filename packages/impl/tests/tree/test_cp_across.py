@@ -176,9 +176,10 @@ async def test_patterns_and_lists_place_as_tree_cp(
     copied, errors = await _collect_with_errors(
         _across(any_fs, dst, ["data/2023/01", "data/2024/01"], "listed")
     )
-    # Two roots of one name: the first is copied, the other reported.
-    assert copied == [("data/2023/01/part-0.parquet", "listed/01/part-0.parquet")]
-    assert [type(e) for e in errors] == [FileExistsError]
+    # Two roots of one name both go there, the later replacing the earlier, as
+    # with fsspec's copy.
+    assert sorted(d for _, d in copied) == ["listed/01/part-0.parquet"] * 2
+    assert errors == []
 
 
 async def test_requests_on_each_side(hierarchical_fs: SimulatedFileSystem) -> None:
