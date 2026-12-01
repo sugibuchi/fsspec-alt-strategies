@@ -40,7 +40,7 @@ Changelog = "https://github.com/sugibuchi/fsspec-alt-strategies/releases"
 "../../README.md" = "README.md"
 
 [build-system]
-requires = ["hatchling>=1.27.0", "hatch-vcs"]
+requires = ["hatchling>=1.33.0", "hatch-vcs"]
 build-backend = "hatchling.build"
 
 [tool.hatch.version]
